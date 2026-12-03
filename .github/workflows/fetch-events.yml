@@ -27,6 +27,7 @@ on:
 permissions:
   contents: read
   issues: write
+  actions: write   # only to keep the schedule switched on (see the last step)
 
 concurrency:
   group: fetch-events-${{ github.ref }}
@@ -39,8 +40,8 @@ jobs:
     env:
       WORK: /tmp/events
       DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
-      # Database size in MB: 500 on the free plan. After upgrading Supabase, set the
-      # repository variable DB_LIMIT_MB (Settings > Secrets and variables > Actions > Variables).
+      # Database size in MB: 8,000 on Supabase Pro (the default here). If the plan ever
+      # changes, set the repository variable DB_LIMIT_MB (Settings > Secrets and variables > Actions > Variables).
       DB_LIMIT_MB: ${{ vars.DB_LIMIT_MB }}
     steps:
       - uses: actions/checkout@v4
@@ -59,7 +60,7 @@ jobs:
         id: room
         shell: bash
         run: |
-          limit="${DB_LIMIT_MB:-500}"
+          limit="${DB_LIMIT_MB:-8000}"
           if [ "$limit" -ge 1000 ]; then window=90; rows=40000; else window=14; rows=2000; fi
           since=""; free=999; mode=add
           if [ -n "$DATABASE_URL" ]; then
@@ -114,3 +115,10 @@ jobs:
         run: |
           gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "News events job failed in:title" --json number -q '.[0].number' | grep -q . && exit 0
           gh issue create --repo "$GITHUB_REPOSITORY" --title "News events job failed" --body "The news events job (every 2 hours) failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . It will try again at the next run; nothing on the site breaks (the newest events just get older)."
+      - name: Keep the schedule switched on
+        # GitHub pauses schedules in public projects after 60 days without changes;
+        # switching the job on again from inside it resets that clock.
+        if: always() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api -X PUT "repos/$GITHUB_REPOSITORY/actions/workflows/fetch-events.yml/enable" || true
