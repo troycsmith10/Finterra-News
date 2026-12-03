@@ -1,7 +1,7 @@
 {
   "about": "News outlets FinTerra shows stories from (Troy, 2026-12-03: only credible sources). A story is kept when at least one of these ran it, and we link to that outlet. Matched on the website address, including its sub-sites (uk.reuters.com counts as reuters.com). State-run outlets are left out. Used by the website (lib/trustedSources.ts) and the news job (data/pipelines/events/events.py). Edit this one file to add or remove an outlet.",
-  "filterOn": false,
-  "filterOnAbout": "false: every story shows, and a trusted outlet becomes the link when one ran it. true: only stories a trusted outlet ran. Waiting for Troy to choose (2026-12-03).",
+  "filterOn": true,
+  "filterOnAbout": "true: only stories a trusted outlet ran (Troy chose this, 2026-12-03). false: every story shows, and a trusted outlet becomes the link when one ran it.",
   "groups": [
     {
       "name": "Wires and financial press",
