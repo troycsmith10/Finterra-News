@@ -1,0 +1,116 @@
+name: Fetch news events
+
+# News events about the places, goods, companies and sites on our map: strikes,
+# sanctions, export bans, disasters, outages, attacks, accidents, policy changes
+# and protests. Free news files from the GDELT Project (commercial use allowed with
+# a credit and a link, which the site shows next to every event).
+#   1. room check: how full the database is, and when we last read
+#   2. run.py fetch  reads GDELT's 15-minute news files since the last run (about 48)
+#   3. run.py build  keeps headlines that are events about things on our map
+#   4. on main: adds them to the database and drops events older than the window
+#      (14 days on the free database, 90 after upgrading)
+# This public repository holds ONLY the news job, so it runs on GitHub's free minutes
+# for public projects. The website and everything else stay in the private repository.
+# The database password is a repository secret (Settings > Secrets and variables >
+# Actions > SUPABASE_DB_URL): GitHub hides it from logs and never gives it to forks.
+# Nothing is committed to the repository, so this never starts a new Vercel build.
+# Runs every 2 hours (at 11 minutes past); about 1 minute a run, free here (public repository). On the free database it keeps at most 2,000 events (about 2 MB). Secret: SUPABASE_DB_URL (already set).
+
+on:
+  schedule:
+    - cron: "11 */2 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql"]
+
+permissions:
+  contents: read
+  issues: write
+
+concurrency:
+  group: fetch-events-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  run:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      WORK: /tmp/events
+      DATABASE_URL: ${{ secrets.SUPABASE_DB_URL }}
+      # Database size in MB: 500 on the free plan. After upgrading Supabase, set the
+      # repository variable DB_LIMIT_MB (Settings > Secrets and variables > Actions > Variables).
+      DB_LIMIT_MB: ${{ vars.DB_LIMIT_MB }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            data/pipelines/events
+            apps/web/src/lib/trustedSources.json
+            apps/web/public/search/core.json
+            apps/web/public/geo/countries-110m.geojson
+            db/migrations/0023_news_events.sql
+            db/migrations/0025_news_facts.sql
+          sparse-checkout-cone-mode: false
+      - name: Test the rules
+        run: python3 -m unittest discover -s data/pipelines/events -p 'test_*.py'
+      - name: 1. Room check and when we last read
+        id: room
+        shell: bash
+        run: |
+          limit="${DB_LIMIT_MB:-500}"
+          if [ "$limit" -ge 1000 ]; then window=90; rows=40000; else window=14; rows=2000; fi
+          since=""; free=999; mode=add
+          if [ -n "$DATABASE_URL" ]; then
+            if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
+              # The tables are small and the file only adds, so it is safe to run every time.
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0023_news_events.sql
+              # The News page's one-fact-per-story lookup (read-only function, no data).
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0025_news_facts.sql
+            fi
+            size=$(psql "$DATABASE_URL" -Atc "select pg_database_size(current_database()) / 1048576")
+            free=$((limit - size))
+            if psql "$DATABASE_URL" -Atc "select to_regclass('public.news_meta') is not null" | grep -q t; then
+              since=$(psql "$DATABASE_URL" -Atc "select to_char(last_query_end at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') from public.news_meta where id = 1")
+            fi
+            echo "Database: ${size} MB of ${limit} MB (${free} MB free). Last read up to: ${since:-never}"
+            # Keep at least 3 MB free for everything else: when it is tighter, only tidy up.
+            if [ "$free" -lt 3 ]; then mode=tidy; window=7; echo "::warning::The database is nearly full (${free} MB free): no new events this run, older ones removed"; fi
+          else
+            echo "::notice::SUPABASE_DB_URL not set: fetching only, nothing loaded"
+          fi
+          echo "since=$since" >> "$GITHUB_OUTPUT"
+          echo "window=$window" >> "$GITHUB_OUTPUT"
+          echo "rows=$rows" >> "$GITHUB_OUTPUT"
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+      - name: 2. Read GDELT's news files since the last run
+        if: steps.room.outputs.mode == 'add'
+        run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ steps.room.outputs.since }}"
+      - name: 3. Keep the events about things on our map
+        if: steps.room.outputs.mode == 'add'
+        run: |
+          python3 data/pipelines/events/run.py build "$WORK" --window-days "${{ steps.room.outputs.window }}" --max-rows "${{ steps.room.outputs.rows }}"
+          {
+            echo '### News events'
+            echo '```json'
+            head -c 6000 "$WORK/summary.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: 4. Add to the database (main only)
+        if: github.ref == 'refs/heads/main' && env.DATABASE_URL != ''
+        shell: bash
+        run: |
+          if [ "${{ steps.room.outputs.mode }}" = "tidy" ]; then
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X -c "delete from public.news_event where day < current_date - ${{ steps.room.outputs.window }}"
+          else
+            psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f "$WORK/load.sql"
+          fi
+          psql "$DATABASE_URL" -c "select count(*) as events, min(day) as oldest, max(day) as newest, pg_size_pretty(pg_total_relation_size('public.news_event') + pg_total_relation_size('public.news_event_about')) as size_of_events, pg_size_pretty(pg_database_size(current_database())) as database_size from public.news_event"
+      - name: Open an issue if the scheduled run failed
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "News events job failed in:title" --json number -q '.[0].number' | grep -q . && exit 0
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "News events job failed" --body "The news events job (every 2 hours) failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . It will try again at the next run; nothing on the site breaks (the newest events just get older)."

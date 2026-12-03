@@ -1,0 +1,61 @@
+{
+  "about": "News outlets FinTerra shows stories from (Troy, 2026-12-03: only credible sources). A story is kept when at least one of these ran it, and we link to that outlet. Matched on the website address, including its sub-sites (uk.reuters.com counts as reuters.com). State-run outlets are left out. Used by the website (lib/trustedSources.ts) and the news job (data/pipelines/events/events.py). Edit this one file to add or remove an outlet.",
+  "filterOn": false,
+  "filterOnAbout": "false: every story shows, and a trusted outlet becomes the link when one ran it. true: only stories a trusted outlet ran. Waiting for Troy to choose (2026-12-03).",
+  "groups": [
+    {
+      "name": "Wires and financial press",
+      "outlets": [
+        ["reuters.com", "Reuters"], ["apnews.com", "AP"], ["afp.com", "AFP"], ["bloomberg.com", "Bloomberg"], ["wsj.com", "The Wall Street Journal"],
+        ["ft.com", "Financial Times"], ["economist.com", "The Economist"], ["nikkei.com", "Nikkei"], ["kyodonews.net", "Kyodo News"], ["yna.co.kr", "Yonhap"],
+        ["ansa.it", "ANSA"], ["efe.com", "EFE"], ["ptinews.com", "PTI"], ["aninews.in", "ANI"], ["cnbc.com", "CNBC"], ["marketwatch.com", "MarketWatch"],
+        ["barrons.com", "Barron's"], ["fortune.com", "Fortune"], ["business-standard.com", "Business Standard"], ["livemint.com", "Mint"],
+        ["thehindubusinessline.com", "BusinessLine"], ["businesstimes.com.sg", "The Business Times"], ["scmp.com", "South China Morning Post"],
+        ["caixinglobal.com", "Caixin"], ["afr.com", "Australian Financial Review"], ["theglobeandmail.com", "The Globe and Mail"],
+        ["financialpost.com", "Financial Post"], ["handelsblatt.com", "Handelsblatt"], ["lesechos.fr", "Les Echos"], ["politico.eu", "Politico Europe"],
+        ["politico.com", "Politico"], ["axios.com", "Axios"], ["euronews.com", "Euronews"], ["theconversation.com", "The Conversation"]
+      ]
+    },
+    {
+      "name": "National broadcasters and papers of record",
+      "outlets": [
+        ["bbc.co.uk", "BBC"], ["bbc.com", "BBC"], ["abc.net.au", "ABC Australia"], ["cbc.ca", "CBC"], ["globalnews.ca", "Global News"], ["rnz.co.nz", "RNZ"],
+        ["nzherald.co.nz", "NZ Herald"], ["dw.com", "DW"], ["france24.com", "France 24"], ["rfi.fr", "RFI"], ["nhk.or.jp", "NHK"], ["npr.org", "NPR"],
+        ["pbs.org", "PBS"], ["cbsnews.com", "CBS News"], ["nbcnews.com", "NBC News"], ["abcnews.go.com", "ABC News"], ["cnn.com", "CNN"],
+        ["aljazeera.com", "Al Jazeera"], ["nytimes.com", "The New York Times"], ["washingtonpost.com", "The Washington Post"], ["latimes.com", "Los Angeles Times"],
+        ["usatoday.com", "USA Today"], ["theguardian.com", "The Guardian"], ["telegraph.co.uk", "The Telegraph"], ["thetimes.co.uk", "The Times"],
+        ["independent.co.uk", "The Independent"], ["smh.com.au", "Sydney Morning Herald"], ["theage.com.au", "The Age"], ["lemonde.fr", "Le Monde"],
+        ["spiegel.de", "Der Spiegel"], ["elpais.com", "El País"], ["japantimes.co.jp", "The Japan Times"], ["koreaherald.com", "The Korea Herald"],
+        ["koreatimes.co.kr", "The Korea Times"], ["straitstimes.com", "The Straits Times"], ["channelnewsasia.com", "CNA"], ["thehindu.com", "The Hindu"],
+        ["hindustantimes.com", "Hindustan Times"], ["indianexpress.com", "The Indian Express"], ["indiatimes.com", "The Times of India"],
+        ["dawn.com", "Dawn"], ["bangkokpost.com", "Bangkok Post"], ["thejakartapost.com", "The Jakarta Post"], ["inquirer.net", "Philippine Daily Inquirer"],
+        ["thestar.com.my", "The Star (Malaysia)"], ["timesofisrael.com", "The Times of Israel"], ["jpost.com", "The Jerusalem Post"], ["haaretz.com", "Haaretz"],
+        ["kyivindependent.com", "The Kyiv Independent"], ["interfax.com.ua", "Interfax-Ukraine"], ["themoscowtimes.com", "The Moscow Times"]
+      ]
+    },
+    {
+      "name": "Regional business press",
+      "outlets": [
+        ["thenationalnews.com", "The National"], ["arabnews.com", "Arab News"], ["gulfnews.com", "Gulf News"], ["khaleejtimes.com", "Khaleej Times"],
+        ["zawya.com", "Zawya"], ["africanews.com", "Africanews"], ["theeastafrican.co.ke", "The EastAfrican"], ["nation.africa", "Nation (Kenya)"],
+        ["businessdailyafrica.com", "Business Daily Africa"], ["standardmedia.co.ke", "The Standard (Kenya)"], ["premiumtimesng.com", "Premium Times"],
+        ["businessday.ng", "BusinessDay"], ["businesslive.co.za", "BusinessLIVE"], ["moneyweb.co.za", "Moneyweb"], ["mg.co.za", "Mail & Guardian"],
+        ["news24.com", "News24"], ["dailymaverick.co.za", "Daily Maverick"], ["mercopress.com", "MercoPress"], ["thebarentsobserver.com", "The Barents Observer"]
+      ]
+    },
+    {
+      "name": "Trade press (mining, energy, shipping, farming, tech)",
+      "outlets": [
+        ["mining.com", "MINING.COM"], ["mining-journal.com", "Mining Journal"], ["miningweekly.com", "Mining Weekly"], ["northernminer.com", "The Northern Miner"],
+        ["kitco.com", "Kitco"], ["metal.com", "SMM"], ["fastmarkets.com", "Fastmarkets"], ["argusmedia.com", "Argus"], ["spglobal.com", "S&P Global"],
+        ["icis.com", "ICIS"], ["upstreamonline.com", "Upstream"], ["rigzone.com", "Rigzone"], ["offshore-energy.biz", "Offshore Energy"],
+        ["energyvoice.com", "Energy Voice"], ["rechargenews.com", "Recharge"], ["pv-magazine.com", "pv magazine"], ["hellenicshippingnews.com", "Hellenic Shipping News"],
+        ["maritime-executive.com", "The Maritime Executive"], ["splash247.com", "Splash247"], ["tradewindsnews.com", "TradeWinds"], ["lloydslist.com", "Lloyd's List"],
+        ["seatrade-maritime.com", "Seatrade Maritime"], ["gcaptain.com", "gCaptain"], ["freightwaves.com", "FreightWaves"], ["joc.com", "JOC"],
+        ["world-grain.com", "World Grain"], ["agriculture.com", "Successful Farming"], ["euractiv.com", "Euractiv"], ["datacenterdynamics.com", "DCD"],
+        ["digitimes.com", "DIGITIMES"]
+      ]
+    }
+  ],
+  "leftOut": "State-run outlets (for example Xinhua, CGTN, Global Times, TASS, RIA Novosti, RT, Sputnik, Press TV, Anadolu), press-release sites, aggregators and blogs."
+}

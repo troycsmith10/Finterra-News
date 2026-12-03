@@ -1,0 +1,149 @@
+"""Tests for the events rules. Run: python -m unittest discover -s data/pipelines/events -p 'test_*.py'
+The headlines below are made up for the tests; none of them is loaded anywhere."""
+
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import events  # noqa: E402
+import fetch_gdelt  # noqa: E402
+
+THINGS = events.load_things()
+
+
+def art(title, url, seen="20261201T120000Z", domain="reuters.com", lang="English"):
+    return {"title": title, "url": url, "seendate": seen, "domain": domain, "language": lang, "sourcecountry": "United Kingdom"}
+
+
+class Classify(unittest.TestCase):
+    def test_kinds(self):
+        cases = {
+            "Workers at a Chilean copper mine go on strike over pay": "strike",
+            "US imposes new sanctions on Russian oil tankers": "sanctions",
+            "China bans exports of gallium and germanium": "trade_restriction",
+            "Indonesia to ban nickel ore exports from 2027": "trade_restriction",
+            "Magnitude 7.1 earthquake strikes off Peru coast": "disaster",
+            "Missile attack hits tanker in Red Sea": "conflict",
+            "Refinery shuts down after power outage": "outage",
+            "Explosion at Texas chemical plant": "accident",
+            "Zambia raises mining royalties on copper": "policy",
+            "Protesters block roads to copper mine in Peru": "protest",
+        }
+        for title, kind in cases.items():
+            self.assertEqual(events.classify(title), kind, title)
+
+    def test_not_events(self):
+        for title in ["Glencore fires CEO after losses", "Stocks close higher as oil prices fall",
+                      "BHP strikes deal with Chinese buyer", "Copper miner closes acquisition of rival"]:
+            self.assertIsNone(events.classify(title), title)
+
+
+class Things(unittest.TestCase):
+    def slugs(self, title):
+        return {t.slug for t in events.find_things(title, THINGS)}
+
+    def test_countries_goods_companies(self):
+        s = self.slugs("Workers at BHP's copper mine in Chile go on strike")
+        self.assertTrue({"CHL", "copper", "org-e100000000015"} <= s)
+
+    def test_capitals_matter(self):
+        self.assertNotIn("USA", self.slugs("Strike hits us all, says union"))
+        self.assertIn("USA", self.slugs("US imposes sanctions"))
+        self.assertNotIn("org-e100000000746", self.slugs("Oil spill leaves shell debris on beach"))
+
+    def test_chokepoint_alias(self):
+        self.assertIn("chokepoint-strait-of-hormuz", self.slugs("Tanker seized near Hormuz"))
+
+    def test_site_needs_its_word(self):
+        port = next(t for t in THINGS if t.slug == "port-rotterdam-nl")
+        self.assertIn(port.slug, self.slugs("Rotterdam port workers strike"))
+        self.assertNotIn(port.slug, self.slugs("Rotterdam mayor resigns"))
+
+
+class ToEvents(unittest.TestCase):
+    def test_pipeline(self):
+        arts = [
+            art("Workers at copper mine in Chile go on strike over pay", "https://a.example/1", domain="ft.com"),
+            art("Chile copper mine workers go on strike over pay", "https://b.example/2", "20261201T130000Z", domain="b.example"),
+            art("Protest over school fees in Chile", "https://c.example/3"),           # not about the economy
+            art("Earthquake hits remote island", "https://d.example/4"),               # nothing on our map
+            art("Les mineurs en grève au Chili", "https://e.example/5", lang="French"),
+            art("New sanctions on Russia's oil exports announced", "https://f.example/6"),
+        ]
+        evs, counts = events.to_events(arts, THINGS)
+        self.assertEqual([e.type for e in evs], ["strike", "sanctions"])
+        self.assertEqual(len(evs[0].also), 1)
+        self.assertEqual(evs[0].place.slug, "CHL")
+        self.assertIsNotNone(evs[0].lon)
+        self.assertEqual(counts["not_about_the_economy"], 1)
+        self.assertEqual(counts["nothing_on_our_map"], 1)
+        self.assertEqual(counts["not_english"], 1)
+        sql = events.to_sql(evs, 14, 3000, "2026-12-01T13:00:00Z", counts)
+        self.assertIn("on conflict (id) do nothing", sql)
+        self.assertIn("delete from news_event where day < (current_date - 14)", sql)
+
+    def test_quotes_are_safe(self):
+        evs, counts = events.to_events([art("Strike at O'Brien's coal mine in Australia by union workers", "https://x.example/'1")], THINGS)
+        sql = events.to_sql(evs, 14, 3000, "2026-12-01T13:00:00Z", counts)
+        self.assertIn("O''Brien", sql)
+
+
+class GkgFiles(unittest.TestCase):
+    def test_parse_rows(self):
+        cols = [""] * 27
+        cols[1] = "20261201123000"
+        cols[3] = "example.com"
+        cols[4] = "https://example.com/story"
+        cols[15] = "-4.25,1.2,5.4,6.6,20.1,0,300"
+        cols[26] = "<PAGE_LINKS></PAGE_LINKS><PAGE_TITLE>Miners strike at Chile&#39;s copper mine</PAGE_TITLE>"
+        no_title = cols[:]
+        no_title[26] = ""
+        rows = fetch_gdelt.parse_rows("\t".join(cols) + "\n" + "\t".join(no_title) + "\nshort line")
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["title"], "Miners strike at Chile's copper mine")
+        self.assertEqual(rows[0]["seendate"], "20261201T123000Z")
+        self.assertEqual(rows[0]["tone"], -4.25)
+
+    def test_file_times(self):
+        from datetime import datetime, timezone, timedelta
+        end = datetime(2026, 12, 1, 12, 7, tzinfo=timezone.utc)
+        times = fetch_gdelt.file_times(end - timedelta(hours=1), end)
+        self.assertEqual([t.strftime("%H:%M") for t in times], ["11:15", "11:30", "11:45", "12:00"])
+        self.assertEqual(len(fetch_gdelt.file_times(end - timedelta(days=5), end)), 96)   # capped at 24 hours
+        self.assertTrue(fetch_gdelt.file_url(times[0]).endswith("/20261201111500.gkg.csv.zip"))
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+class Trusted(unittest.TestCase):
+    def test_list_and_sub_sites(self):
+        self.assertTrue(events.is_trusted("reuters.com"))
+        self.assertTrue(events.is_trusted("uk.reuters.com"))
+        self.assertTrue(events.is_trusted("www.ft.com"))
+        self.assertFalse(events.is_trusted("example.com"))
+        self.assertFalse(events.is_trusted("notreuters.com"))
+        self.assertGreater(len(events.TRUSTED), 100)
+
+    def test_untrusted_stories_are_dropped(self):
+        # Passing the list switches the rule on, whatever "filterOn" says.
+        evs, counts = events.to_events([art("Workers at a Chilean copper mine go on strike over pay", "https://blog.example.com/a", domain="example.com")], THINGS, trusted=events.TRUSTED)
+        self.assertEqual(evs, [])
+        self.assertEqual(counts["not_a_trusted_outlet"], 1)
+
+    def test_switch_off_keeps_untrusted_stories(self):
+        if events.FILTER_ON:
+            self.skipTest("trusted-only rule is on")
+        evs, _ = events.to_events([art("Workers at a Chilean copper mine go on strike over pay", "https://blog.example.com/a", domain="example.com")], THINGS)
+        self.assertEqual(len(evs), 1)
+
+    def test_a_trusted_twin_becomes_the_link(self):
+        a = art("Workers at a Chilean copper mine go on strike over pay", "https://blog.example.com/a", seen="20261201T120000Z", domain="example.com")
+        b = art("Workers at Chilean copper mine go on strike over pay", "https://www.reuters.com/b", seen="20261201T121500Z", domain="reuters.com")
+        evs, _ = events.to_events([a, b], THINGS)
+        self.assertEqual(len(evs), 1)
+        self.assertEqual(evs[0].domain, "reuters.com")
+        self.assertEqual(evs[0].url, "https://www.reuters.com/b")
+        self.assertEqual(evs[0].also, [{"domain": "example.com", "url": "https://blog.example.com/a"}])

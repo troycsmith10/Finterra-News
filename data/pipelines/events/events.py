@@ -1,0 +1,605 @@
+"""
+News events for FinTerra: which news stories are about the places, goods,
+companies and sites on our map, and what kind of event each one is.
+
+Source: the GDELT Project's Global Knowledge Graph files (https://www.gdeltproject.org/).
+GDELT's terms: "unlimited and unrestricted use for any academic, commercial,
+or governmental use of any kind without fee", with a citation and a link to
+gdeltproject.org wherever the data is shown. We keep only each story's
+headline, link, website, date and tone (GDELT's measure of how negative or
+positive the story's wording is); the story
+itself stays on the publisher's site (we link to it, we never copy it).
+
+How a headline becomes an event (all rules, no AI, no guessing):
+  1. its headline names a kind of event we watch for (a strike, sanctions,
+     an export ban, a disaster, an outage, an attack, an accident, a policy
+     change or a protest), matched by the word lists in TYPES below;
+  2. its headline names at least one thing on our map: a country, a good,
+     a company from companies.json, a chokepoint, or a named mine, port or
+     oil and gas field (sites only when the headline also says "mine",
+     "port" or "field", so "Escondida" alone is not enough);
+  3. a protest, policy change or attack must also be about the economy:
+     a good, company or site, or a word like "mine", "oil" or "exports";
+  4. the same story from several websites becomes one event, with the
+     number of websites that ran it.
+Where it goes on the map is the most precise place the headline names (a
+site, then a chokepoint, then a country's middle). An event about a company
+or a good alone has no point on the map: we never guess where it happened.
+
+Standard library only.
+"""
+
+from __future__ import annotations
+
+import csv
+import hashlib
+import json
+import re
+from dataclasses import dataclass, field
+from datetime import datetime, timezone
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[2]
+
+SOURCE_NAME = "The GDELT Project"
+SOURCE_URL = "https://www.gdeltproject.org/"
+
+# ---------------------------------------------------------------- event types
+# key, plain label, headline patterns (case-insensitive). The order is the
+# priority when a headline matches several: "sanctions on oil exports" is
+# sanctions, not a trade restriction.
+
+TYPES: list[tuple[str, str, str]] = [
+    ("sanctions", "Sanctions",
+     r"\bsanction(s|ed|ing)?\b|\bembargo(es|ed)?\b|\bblacklist(s|ed|ing)?\b|\basset freezes?\b|\bprice cap\b"),
+    ("trade_restriction", "Export or import limits",
+     r"\b(export|import)s? (bans?|curbs?|restrictions?|controls?|quotas?|dut(y|ies)|tax(es)?|licen[cs]es?)\b"
+     r"|\bban(s|ned|ning)?\b[^.]{0,30}\b(exports?|imports?|shipments?)\b|\b(exports?|imports?)\b[^.]{0,20}\bbans?\b|\btariffs?\b|\banti-?dumping\b"
+     r"|\b(halt|halts|halted|suspend|suspends|suspended|stop|stops|stopped) (\w+ )?(exports?|imports?|shipments?)\b"),
+    ("conflict", "Conflict or attack",
+     r"\bair ?strikes?\b|\bdrone (attacks?|strikes?)\b|\bmissile (attacks?|strikes?|barrages?|hits?)\b|\bmissiles? (fired|launched|struck|hit)\b"
+     r"|\b(fires|fired|launches|launched) missiles?\b|\battack(s|ed|ing)?\b|\bshelling\b|\bbomb(ing|ings|ed)\b|\b(car|bomb|roadside) (bombs?|blasts?)\b|\bbombs? (hit|hits|struck|explode[sd]?|attack)\b"
+     r"|\bseiz(e|es|ed|ing|ure)\b[^.]{0,40}\b(tankers?|ships?|vessels?|cargo|oil|gas|mines?|plants?|assets?|ports?|refiner(y|ies)|fields?)\b"
+     r"|\b(tankers?|ships?|vessels?|cargo)\b[^.]{0,30}\bseiz(ed|ure)\b|\bblockade[sd]?\b|\bhijack(s|ed|ing)?\b|\bpira(cy|tes?)\b|\bclashes\b|\bmilitants?\b|\bsabotage[sd]?\b"),
+    ("strike", "Strike",
+     r"\bon strike\b|\bstrike action\b|\bgeneral strike\b|\bwalk-?outs?\b|\bindustrial action\b|\bwork stoppages?\b"
+     r"|\b(workers|miners|dockers|union|unions|staff|employees|drivers|pilots|port workers)\b[^.]{0,40}\bstrik(e|es|ing)\b"
+     r"|\bstrik(e|es|ing)\b[^.]{0,40}\b(workers|miners|dockers|union|unions|staff|employees|pay|wages?)\b"),
+    ("disaster", "Natural disaster",
+     r"\bearthquakes?\b|\bquakes?\b|\bflood(s|ed|ing)?\b|\bhurricanes?\b|\btyphoons?\b|\bcyclones?\b|\bwildfires?\b|\bbushfires?\b"
+     r"|\btsunamis?\b|\blandslides?\b|\bmudslides?\b|\b(volcanic )?eruptions?\b|\bdroughts?\b|\bheat ?waves?\b|\bblizzards?\b|\btornado(es)?\b"),
+    ("accident", "Accident",
+     r"\bexplosions?\b|\bexplodes?\b|\bblasts?\b|\bblaze\b|\b(caught|catches|on) fire\b|\bfire (at|in|on|breaks out|hits|engulfs|halts|shuts)\b"
+     r"|\b(oil|gas|chemical|toxic|fuel|ammonia|diesel|crude|pipeline|tailings|acid|cyanide)( \w+)? (leaks?|spills?)\b|\bspills?\b|\b(mine|bridge|dam|building|roof|tunnel|wall|tailings|pit|shaft)s? (collapses?|collapsed|cave-?in)\b"
+     r"|\bcollapse (at|of) (a|an|the) \w+ (mine|dam|bridge|pit)\b|\bderailments?\b|\b(train|trains|freight|rail|railway|wagons?|tankers?|cars)\b[^.]{0,30}\bderail(ed|s)?\b|\bcollisions?\b|\bcollided\b|\bran aground\b|\bgrounding\b"
+     r"|\baccidents?\b|\b(workers?|miners?|people|crew) (killed|dead|trapped|missing)\b|\b(killed|kills|kill) \d+|\b\d+ (dead|killed)\b|\bfatalit(y|ies)\b"),
+    ("outage", "Shutdown, outage or supply cut",
+     r"\boutages?\b|\bblackouts?\b|\bpower cuts?\b|\bshut(s|ting)? (down|in)\b|\bshutdowns?\b|\bforce majeure\b|\bclosure of (a|an|the)? ?\w+\b"
+     r"|\b(mines?|ports?|plants?|refiner(y|ies)|smelters?|factor(y|ies)|canal|strait|border|airports?|pipelines?|terminals?) (closes|closed|shut|halted|idled)\b"
+     r"|\bclos(es|ed|ing) (the |its )?(mines?|ports?|plants?|refiner(y|ies)|smelters?|factor(y|ies)|canal|strait|border|airports?|pipelines?|terminals?)\b"
+     r"|\b(halt|halts|halted|suspend|suspends|suspended|stop|stops|stopped|cut|cuts|curtail|curtails|curtailed|idle|idles|idled)\b[^.]{0,30}\b(production|output|operations|mining|flows?|supply|supplies|shipments)\b"
+     r"|\b(supply|production|shipping|output|port|rail|power|energy|gas|oil|fuel|trade)( \w+)? disruptions?\b"
+     r"|\bdisrupt(s|ed|ing)? (\w+ )?(supply|supplies|shipping|production|output|flows?|exports?|imports?|operations|deliveries)\b"
+     r"|\b(supply|supplies|shipping|production|output|flows?|exports?|operations|deliveries) (\w+ )?disrupted\b|\boffline\b"),
+    ("policy", "Policy change",
+     r"\bnationali[sz](e|es|ed|ing|ation)\b|\broyalt(y|ies)\b|\bwindfall tax\b|\bmining (code|law|tax)\b|\bexpropriat(e|es|ed|ion)\b"
+     r"|\b(licen[cs]es?|permits?|concessions?) (revoked|suspended|cancell?ed|withdrawn)\b|\b(revoke|revokes|revoked|suspend|suspends|suspended|cancel|cancels|cancell?ed)\b[^.]{0,20}\b(licen[cs]es?|permits?|concessions?)\b"
+     r"|\bprice controls?\b|\bnew tax\b|\btax (hike|rise|increase)s?\b"),
+    ("protest", "Protest",
+     r"\bprotest(s|ers|ors|ed|ing)?\b|\bdemonstrat(ion|ions|ors)\b|\briots?\b|\bunrest\b|\broad ?blocks?\b"),
+]
+TYPE_LABEL = {k: label for k, label, _ in TYPES}
+_TYPE_RE = [(k, re.compile(p, re.I)) for k, _, p in TYPES]
+
+# Phrases that look like an event but are not one.
+NOT_EVENTS = re.compile(
+    r"\bstrikes? (a |the )?deal\b|\bstrike price\b|\blucky strike\b|\bstrikes? back\b|\bstrike gold\b|\bstruck\b"
+    r"|\bcloses? (higher|lower|up|down|flat|at)\b|\bclosing (bell|price)\b|\bstocks?\b.{0,20}\bclose\b"
+    r"|\bheart attack\b|\bpanic attack\b|\bfire(s|d)? (up|back)\b|\bceasefire\b|\bfirework|\bfiring\b"
+    r"|\bflood of\b|\bquake-?proof\b|\bboxing\b|\bfootball\b|\bsoccer\b|\bcricket\b|\bmatch\b|\bmovie\b|\bfilm\b|\balbum\b"
+    r"|\bopinion:|\bquiz\b|\bhoroscope\b|\bto flood\b|\bflood(s|ed|ing)? (\w+ ){0,3}with\b",
+    re.I,
+)
+
+# Words that make a headline about the economy (rule 3).
+ECONOMY = re.compile(
+    r"\b(mines?|mining|miners?|oil|gas|lng|crude|refiner(y|ies)|pipelines?|ports?|shipping|ships?|tankers?|vessels?|cargo"
+    r"|exports?|imports?|trade|production|output|supply|supplies|plants?|factor(y|ies)|smelters?|steel|power|grid|electricity"
+    r"|energy|fuel|commodit(y|ies)|harvest|crops?|grain|fertili[sz]ers?|railways?|rail|freight|supply chains?)\b",
+    re.I,
+)
+ECONOMY_NEEDED = {"protest", "policy", "conflict", "accident", "outage", "strike", "disaster"}
+
+
+def classify(title: str) -> str | None:
+    """The kind of event a headline describes, or None."""
+    if NOT_EVENTS.search(title):
+        # Strip the misleading phrase and look again: "Miners on strike as gold strikes deal" still counts.
+        title = NOT_EVENTS.sub(" ", title)
+    for key, rx in _TYPE_RE:
+        if rx.search(title):
+            return key
+    return None
+
+
+# ---------------------------------------------------------------- things on our map
+
+
+@dataclass
+class Thing:
+    slug: str
+    kind: str          # country | company | good | site
+    name: str
+    pattern: re.Pattern
+    lon: float | None = None
+    lat: float | None = None
+    needs: re.Pattern | None = None   # sites: the headline must also say "mine", "port", ...
+    rank: int = 0                     # where it goes on the map: site 3, chokepoint 2, country 1
+
+
+def _words(names: list[str], case: bool) -> re.Pattern:
+    alts = "|".join(re.escape(n) for n in sorted(set(names), key=len, reverse=True))
+    return re.compile(rf"(?<![\w-])(?:{alts})(?![\w$-])", 0 if case else re.I)
+
+
+# Extra names for countries; names in capitals (US, UK, DRC) are matched with
+# capitals exactly as written, so "us" is not the United States.
+COUNTRY_ALIASES: dict[str, list[str]] = {
+    "USA": ["United States", "U.S.", "US", "USA", "America's", "American", "Texas", "Louisiana", "Alaska", "North Dakota", "Oklahoma",
+            "New Mexico", "Wyoming", "Pennsylvania", "West Virginia", "California", "Gulf of Mexico", "Gulf of America", "Permian Basin"],
+    "GBR": ["Britain", "UK", "U.K.", "British", "England", "Scotland", "Wales"],
+    "COD": ["DR Congo", "DRC", "Democratic Republic of Congo", "Democratic Republic of the Congo", "Congolese", "Kinshasa"],
+    "COG": ["Republic of Congo", "Congo-Brazzaville"],
+    "RUS": ["Russian", "Moscow", "Kremlin"],
+    "CHN": ["Chinese", "Beijing"],
+    "UKR": ["Ukrainian", "Kyiv", "Kiev"],
+    "IRN": ["Iranian", "Tehran"],
+    "IND": ["Indian", "New Delhi"],
+    "AUS": ["Australian", "Western Australia", "Queensland", "Pilbara"],
+    "CAN": ["Canadian", "Alberta", "Ontario", "Quebec", "British Columbia"],
+    "BRA": ["Brazilian"],
+    "CHL": ["Chilean"],
+    "PER": ["Peruvian"],
+    "MEX": ["Mexican"],
+    "ARG": ["Argentine", "Argentinian"],
+    "BOL": ["Bolivian"],
+    "COL": ["Colombian"],
+    "VEN": ["Venezuelan", "Caracas"],
+    "IDN": ["Indonesian"],
+    "MYS": ["Malaysian"],
+    "PHL": ["Philippine", "Filipino"],
+    "VNM": ["Vietnamese"],
+    "THA": ["Thai"],
+    "JPN": ["Japanese", "Tokyo"],
+    "KOR": ["South Korean", "Seoul"],
+    "PRK": ["North Korean", "Pyongyang"],
+    "TWN": ["Taiwanese", "Taipei"],
+    "SAU": ["Saudi", "Riyadh"],
+    "ARE": ["UAE", "Emirati", "Abu Dhabi", "Dubai"],
+    "QAT": ["Qatari"],
+    "KWT": ["Kuwaiti"],
+    "IRQ": ["Iraqi", "Baghdad", "Kurdistan"],
+    "ISR": ["Israeli"],
+    "YEM": ["Yemeni", "Houthi", "Houthis"],
+    "EGY": ["Egyptian", "Cairo"],
+    "LBY": ["Libyan"],
+    "DZA": ["Algerian"],
+    "NGA": ["Nigerian"],
+    "GHA": ["Ghanaian"],
+    "ZAF": ["South African"],
+    "ZMB": ["Zambian"],
+    "ZWE": ["Zimbabwean"],
+    "GIN": ["Guinean"],
+    "MLI": ["Malian"],
+    "NER": ["Nigerien"],
+    "KAZ": ["Kazakh", "Kazakhstani"],
+    "MNG": ["Mongolian"],
+    "TUR": ["Turkish", "Turkiye", "Türkiye", "Ankara", "Turkey's"],
+    "DEU": ["German", "Berlin"],
+    "FRA": ["French", "Paris"],
+    "NLD": ["Dutch", "Netherlands"],
+    "NOR": ["Norwegian"],
+    "POL": ["Polish"],
+    "ESP": ["Spanish"],
+    "ITA": ["Italian"],
+    "PAK": ["Pakistani"],
+    "BGD": ["Bangladeshi"],
+    "PAN": ["Panamanian"],
+    "CIV": ["Ivory Coast", "Côte d'Ivoire", "Cote d'Ivoire", "Ivorian"],
+    "CZE": ["Czech Republic"],
+    "BIH": ["Bosnia"],
+    "CAF": ["Central African Republic"],
+    "SSD": ["South Sudan"],
+}
+# Country names that are also common words or people's names: matched with capitals only.
+COUNTRY_CASE = {"Chad", "Jordan", "Georgia", "Niger", "Guinea", "Turkey", "Togo", "Mali", "Oman", "Peru", "Cuba"}
+# Short official names in our list that headlines never use.
+COUNTRY_SKIP_NAMES = {"Turkey",   # "Turkey Day", turkey dinners: Turkey's other names are enough
+                      "Dem. Rep. Congo", "Central African Rep.", "S. Sudan", "Bosnia and Herz.", "Eq. Guinea", "Dominican Rep.",
+                      "Solomon Is.", "Falkland Is.", "Fr. S. Antarctic Lands", "N. Cyprus", "W. Sahara", "eSwatini"}
+
+# Goods: our slug -> headline words. Only goods people trade and follow; "lead"
+# (the verb) and "gold" alone (medals) need a second word.
+GOODS: dict[str, list[str]] = {
+    "oil": ["oil", "crude oil", "crude prices", "crude exports", "crude imports", "crude output", "crude supply", "crude supplies",
+            "crude futures", "crude tanker", "crude tankers", "Brent", "WTI", "petroleum"],
+    "natural-gas": ["natural gas", "gas supplies", "gas supply", "gas prices", "gas exports", "gas field", "gas pipeline"],
+    "lng": ["LNG", "liquefied natural gas"],
+    "coal": ["coal"],
+    "copper": ["copper"],
+    "iron-ore": ["iron ore"],
+    "steel": ["steel", "steelmaker", "steelmakers", "steelworks"],
+    "aluminium": ["aluminium", "aluminum"],
+    "alumina": ["alumina"],
+    "bauxite": ["bauxite"],
+    "nickel": ["nickel"],
+    "lithium": ["lithium"],
+    "cobalt": ["cobalt"],
+    "zinc": ["zinc"],
+    "lead": ["lead and zinc", "lead-zinc", "lead smelter", "lead mine"],
+    "tin": ["tin mine", "tin mines", "tin exports", "tin smelter", "tin prices", "tin ore"],
+    "gold": ["gold mine", "gold mines", "gold miner", "gold miners", "gold mining", "gold production", "gold exports", "gold prices", "gold output"],
+    "silver": ["silver mine", "silver mines", "silver mining", "silver prices"],
+    "platinum-group-metals": ["platinum", "PGM", "PGMs"],
+    "palladium": ["palladium"],
+    "uranium": ["uranium"],
+    "rare-earths": ["rare earth", "rare earths", "rare-earth"],
+    "gallium": ["gallium"],
+    "germanium": ["germanium"],
+    "graphite": ["graphite"],
+    "manganese": ["manganese"],
+    "wheat": ["wheat"],
+    "corn": ["corn", "maize"],
+    "soybeans": ["soybean", "soybeans", "soya"],
+    "rice": ["rice"],
+    "coffee": ["coffee"],
+    "cocoa": ["cocoa"],
+    "sugar": ["sugar"],
+    "palm-oil": ["palm oil"],
+    "cotton": ["cotton"],
+    "fertilizer": ["fertiliser", "fertilisers", "fertilizer", "fertilizers"],
+    "potash": ["potash"],
+    "urea": ["urea"],
+    "chips": ["semiconductor", "semiconductors", "chipmaker", "chipmakers", "chip exports", "chip export", "chip shortage", "chip supply",
+              "chip supplies", "AI chips", "Nvidia chips"],
+    "fuels": ["diesel", "gasoline", "petrol", "jet fuel"],
+}
+# Goods we name in matchers but that the site may not have: checked against core.json.
+
+SITE_NEEDS = {
+    "mine": re.compile(r"\bmines?\b|\bmining\b|\bminers?\b|\bpit\b|\bsmelter\b", re.I),
+    "port": re.compile(r"\bports?\b|\bharbou?rs?\b|\bterminals?\b|\bdocks?\b|\bdockers\b|\bshipping\b", re.I),
+    "oil_gas_field": re.compile(r"\bfields?\b|\boil\b|\bgas\b|\bplatforms?\b|\boffshore\b", re.I),
+}
+SITE_WORDS = re.compile(
+    r"\b(coal|iron|copper|gold|open-?pit|surface|underground|complex|mine|mines|project|operations?|oil|gas|and|condensate|field|asset"
+    r"|fields|of|port|the)\b",
+    re.I,
+)
+CHOKEPOINT_ALIASES = {
+    "chokepoint-strait-of-hormuz": ["Hormuz"],
+    "chokepoint-suez-canal": ["Suez"],
+    "chokepoint-bab-el-mandeb": ["Bab al-Mandab", "Bab-el-Mandeb", "Bab el Mandeb", "Red Sea shipping", "Red Sea attacks", "Red Sea"],
+    "chokepoint-strait-of-malacca": ["Malacca"],
+    "chokepoint-bosporus": ["Bosphorus", "Bosporus"],
+    "chokepoint-panama-canal": ["Panama Canal"],
+    "chokepoint-taiwan-strait": ["Taiwan Strait"],
+    "chokepoint-kerch-strait": ["Kerch"],
+}
+
+
+def _site_base(name: str) -> str:
+    """'Escondida Copper Mine' -> 'Escondida'; 'Marun Oil Field (Iran)' -> 'Marun'."""
+    name = re.sub(r"\([^)]*\)", " ", name)
+    name = re.sub(r"\s+-\s+.*$", "", name) if " - " in name and name.index(" - ") > 3 else name
+    words = name.split()
+    while words and SITE_WORDS.fullmatch(words[-1]):
+        words.pop()
+    while words and words[0].lower() in {"the", "port"}:
+        words.pop(0)
+    return " ".join(words).strip(" ,.-")
+
+
+def country_points(path: Path) -> dict[str, tuple[float, float]]:
+    """The middle of each country's largest piece of land (a rough centre for the map)."""
+    out: dict[str, tuple[float, float]] = {}
+    for f in json.loads(path.read_text(encoding="utf-8"))["features"]:
+        g = f["geometry"]
+        polys = g["coordinates"] if g["type"] == "MultiPolygon" else [g["coordinates"]]
+        best, best_area = None, -1.0
+        for poly in polys:
+            ring = poly[0]
+            a = cx = cy = 0.0
+            for (x1, y1), (x2, y2) in zip(ring, ring[1:]):
+                c = x1 * y2 - x2 * y1
+                a += c
+                cx += (x1 + x2) * c
+                cy += (y1 + y2) * c
+            if a and abs(a) > best_area:
+                best_area, best = abs(a), (round(cx / (3 * a), 3), round(cy / (3 * a), 3))
+        if best:
+            out[f["properties"]["id"]] = best
+    return out
+
+
+def load_things(root: Path = ROOT) -> list[Thing]:
+    """Everything a headline can be about, from the site's own search list and companies.json."""
+    core = json.loads((root / "apps/web/public/search/core.json").read_text(encoding="utf-8"))
+    points = country_points(root / "apps/web/public/geo/countries-110m.geojson")
+    things: list[Thing] = []
+
+    for name, slug, _iso2, kind in core["place"]:
+        if kind != "country":
+            continue
+        lon, lat = points.get(slug, (None, None))
+        names = [] if name in COUNTRY_SKIP_NAMES else [name]
+        aliases = COUNTRY_ALIASES.get(slug, [])
+        lower = [n for n in names + aliases if not (n.isupper() or n in COUNTRY_CASE or n.startswith("U."))]
+        exact = [n for n in names + aliases if n not in lower]
+        if lower:
+            things.append(Thing(slug, "country", name, _words(lower, case=False), lon, lat, rank=1))
+        if exact:
+            things.append(Thing(slug, "country", name, _words(exact, case=True), lon, lat, rank=1))
+
+    good_names = {slug: name for name, slug, *_ in core["thing"]}
+    for slug, words in GOODS.items():
+        if slug not in good_names:
+            continue
+        upper = [w for w in words if w.isupper() or w in {"Brent", "WTI"}]
+        lower = [w for w in words if w not in upper]
+        name = re.sub(r"\s*\(.*\)$", "", good_names[slug])
+        if lower:
+            things.append(Thing(slug, "good", name, _words(lower, case=False)))
+        if upper:
+            things.append(Thing(slug, "good", name, _words(upper, case=True)))
+
+    for c in json.loads((HERE / "companies.json").read_text(encoding="utf-8"))["companies"]:
+        things.append(Thing("org-" + c["gem_id"].lower(), "company", c["name"], _words(c["names"], case=True)))
+
+    seen_bases: dict[str, int] = {}
+    sites = []
+    for name, slug, kind, _iso2, lon, lat, *_ in core["site"]:
+        if kind == "chokepoint":
+            names = [name] + CHOKEPOINT_ALIASES.get(slug, [])
+            things.append(Thing(slug, "site", name, _words(names, case=False), lon, lat, rank=2))
+        elif kind in SITE_NEEDS:
+            base = _site_base(name)
+            if len(base) < 5 or base.lower() in {"north", "south", "east", "west", "central", "new", "big", "great"}:
+                continue
+            sites.append((base, name, slug, kind, lon, lat))
+            seen_bases[base.lower()] = seen_bases.get(base.lower(), 0) + 1
+    country_words = {t.name.lower() for t in things if t.kind == "country"}
+    for base, name, slug, kind, lon, lat in sites:
+        # Two sites with the same short name, or a site named like a country: we can't tell which, so skip.
+        if seen_bases[base.lower()] > 1 or base.lower() in country_words:
+            continue
+        things.append(Thing(slug, "site", re.sub(r"\s*\(.*\)$", "", name), _words([base], case=True), lon, lat, SITE_NEEDS[kind], rank=3))
+    return things
+
+
+def find_things(title: str, things: list[Thing]) -> list[Thing]:
+    """What a headline names, in the order it names them."""
+    found: dict[str, tuple[int, Thing]] = {}
+    for t in things:
+        m = t.pattern.search(title)
+        if m and (t.needs is None or t.needs.search(title)):
+            if t.slug not in found or m.start() < found[t.slug][0]:
+                found[t.slug] = (m.start(), t)
+    return [t for _, t in sorted(found.values(), key=lambda x: x[0])]
+
+
+# ---------------------------------------------------------------- articles -> events
+
+
+# ---------------------------------------------------------------- trusted outlets
+
+# Only stories that a trusted outlet ran are kept (Troy, 2026-12-03). The list is shared with
+# the website: apps/web/src/lib/trustedSources.json. When the first website to run a story is
+# not trusted but a later one is, the trusted one becomes the link.
+_TRUSTED_FILE = Path(__file__).resolve().parents[3] / "apps" / "web" / "src" / "lib" / "trustedSources.json"
+
+
+def load_trusted(path: Path = _TRUSTED_FILE) -> set[str]:
+    data = json.loads(path.read_text(encoding="utf-8"))
+    return {d for g in data["groups"] for d, _name in g["outlets"]}
+
+
+TRUSTED: set[str] = load_trusted() if _TRUSTED_FILE.exists() else set()
+# "filterOn" in the same file: false keeps every story (trusted outlets still become the link)
+# until Troy switches the trusted-only rule on.
+FILTER_ON: bool = bool(json.loads(_TRUSTED_FILE.read_text(encoding="utf-8")).get("filterOn", True)) if _TRUSTED_FILE.exists() else False
+
+
+def is_trusted(domain: str, trusted: set[str] | None = None) -> bool:
+    """reuters.com, uk.reuters.com and www.reuters.com all count as reuters.com."""
+    pool = TRUSTED if trusted is None else trusted
+    d = (domain or "").lower().strip()
+    while d:
+        if d in pool:
+            return True
+        if "." not in d:
+            return False
+        d = d.split(".", 1)[1]
+    return False
+
+
+@dataclass
+class Event:
+    id: str
+    seen_at: str                 # ISO time GDELT first saw the story
+    title: str
+    url: str
+    domain: str
+    source_country: str | None
+    type: str
+    about: list[Thing]
+    lon: float | None = None
+    lat: float | None = None
+    place: Thing | None = None
+    also: list[dict] = field(default_factory=list)   # the same story on other websites
+    tone: float | None = None    # GDELT's average tone of the story: below 0 negative, above 0 positive
+
+    @property
+    def day(self) -> str:
+        return self.seen_at[:10]
+
+
+def _seen(s: str) -> str:
+    """GDELT '20261201T231500Z' -> '2026-12-01T23:15:00Z'."""
+    try:
+        return datetime.strptime(s, "%Y%m%dT%H%M%SZ").replace(tzinfo=timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    except (TypeError, ValueError):
+        return ""
+
+
+def clean_title(t: str) -> str:
+    t = re.sub(r"\s+", " ", t or "").strip()
+    # "Headline - Website Name" / "Headline | Website": drop the website part.
+    t = re.sub(r"\s+[|–—-]\s+[^|–—-]{2,40}$", "", t) if len(t) > 50 else t
+    return t
+
+
+def _tokens(t: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2}
+
+
+def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | None = None) -> tuple[list[Event], dict]:
+    """GDELT articles -> events, plus counts of what was kept and why the rest were not."""
+    counts = {"articles": len(articles), "not_english": 0, "no_event_words": 0, "nothing_on_our_map": 0,
+              "not_about_the_economy": 0, "same_story": 0, "events": 0}
+    events: list[Event] = []
+    seen_urls: set[str] = set()
+    for a in sorted(articles, key=lambda a: a.get("seendate", "")):
+        url = (a.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")) or url in seen_urls:
+            continue
+        seen_urls.add(url)
+        if (a.get("language") or "English") != "English":
+            counts["not_english"] += 1
+            continue
+        title = clean_title(a.get("title", ""))
+        if len(title) < 15:
+            counts["no_event_words"] += 1
+            continue
+        kind = classify(title)
+        if not kind:
+            counts["no_event_words"] += 1
+            continue
+        about = find_things(title, things)
+        if not about:
+            counts["nothing_on_our_map"] += 1
+            continue
+        if kind in ECONOMY_NEEDED and not any(t.kind != "country" for t in about) and not ECONOMY.search(title):
+            counts["not_about_the_economy"] += 1
+            continue
+        place = max((t for t in about if t.rank and t.lon is not None), key=lambda t: t.rank, default=None)
+        seen_at = _seen(a.get("seendate", ""))
+        if not seen_at:
+            continue
+        ev = Event(
+            id=hashlib.sha1(url.encode()).hexdigest()[:16],
+            seen_at=seen_at,
+            title=title,
+            url=url,
+            domain=(a.get("domain") or "").lower()[:100],
+            source_country=a.get("sourcecountry") or None,
+            type=kind,
+            about=about,
+            lon=place.lon if place else None,
+            lat=place.lat if place else None,
+            place=place,
+            tone=a.get("tone"),
+        )
+        twin = _same_story(ev, events)
+        if twin:
+            counts["same_story"] += 1
+            _add_source(twin, ev, trusted)
+            continue
+        events.append(ev)
+    # Only stories that a trusted outlet ran (when the rule is on; tests pass their own list).
+    on = FILTER_ON if trusted is None else True
+    kept = [e for e in events if not on or is_trusted(e.domain, trusted)]
+    counts["not_a_trusted_outlet"] = len(events) - len(kept)
+    counts["events"] = len(kept)
+    return kept, counts
+
+
+def _add_source(twin: Event, ev: Event, trusted: set[str] | None) -> None:
+    """The same story on another website: a trusted website becomes the link if the story had none yet."""
+    if ev.domain == twin.domain or any(x["domain"] == ev.domain for x in twin.also):
+        return
+    if is_trusted(ev.domain, trusted) and not is_trusted(twin.domain, trusted):
+        twin.also.insert(0, {"domain": twin.domain, "url": twin.url})
+        twin.domain, twin.url = ev.domain, ev.url
+    elif len(twin.also) < 8:
+        twin.also.append({"domain": ev.domain, "url": ev.url})
+    elif is_trusted(ev.domain, trusted):
+        # The list is full: a trusted website takes the place of the last untrusted one.
+        for i in range(len(twin.also) - 1, -1, -1):
+            if not is_trusted(twin.also[i]["domain"], trusted):
+                twin.also[i] = {"domain": ev.domain, "url": ev.url}
+                break
+    del twin.also[8:]
+
+
+def _same_story(ev: Event, events: list[Event]) -> Event | None:
+    """An earlier event that is the same story: same kind, a shared subject, close headline, within two days."""
+    mine = _tokens(ev.title)
+    slugs = {t.slug for t in ev.about}
+    for other in reversed(events[-400:]):
+        if other.type != ev.type or not slugs & {t.slug for t in other.about}:
+            continue
+        if abs(_epoch(other.seen_at) - _epoch(ev.seen_at)) > 2 * 86400:
+            continue
+        theirs = _tokens(other.title)
+        if mine and theirs and len(mine & theirs) / len(mine | theirs) >= 0.5:
+            return other
+    return None
+
+
+def _epoch(iso: str) -> float:
+    return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
+
+
+# ---------------------------------------------------------------- SQL
+
+
+def _q(v) -> str:
+    if v is None:
+        return "null"
+    if isinstance(v, (int, float)):
+        return repr(v)
+    return "'" + str(v).replace("'", "''") + "'"
+
+
+def to_sql(events: list[Event], window_days: int, max_rows: int, run_end: str, counts: dict) -> str:
+    """Adds new events (an event already loaded keeps its row, with its 'also' list topped up) and
+    removes events older than the window, then keeps at most max_rows. One transaction."""
+    lines = ["-- Made by data/pipelines/events/run.py. Safe to run more than once.", "set search_path = public;"]
+    for ev in events:
+        lines.append(
+            "insert into news_event (id, day, seen_at, title, url, domain, source_country, event_type, sources, also, tone, lon, lat, place_slug, place_name) values ("
+            + ", ".join([_q(ev.id), _q(ev.day), _q(ev.seen_at), _q(ev.title[:400]), _q(ev.url[:1000]), _q(ev.domain), _q(ev.source_country),
+                         _q(ev.type), str(1 + len(ev.also)), _q(json.dumps(ev.also)) + "::jsonb", _q(ev.tone), _q(ev.lon), _q(ev.lat),
+                         _q(ev.place.slug if ev.place else None), _q(ev.place.name if ev.place else None)])
+            + ") on conflict (id) do nothing;"
+        )
+        for pos, t in enumerate(ev.about):
+            lines.append(
+                f"insert into news_event_about (event_id, slug, kind, name, pos) values ({_q(ev.id)}, {_q(t.slug)}, {_q(t.kind)}, {_q(t.name)}, {pos}) on conflict do nothing;"
+            )
+    lines += [
+        f"delete from news_event where day < (current_date - {int(window_days)});",
+        f"delete from news_event where id in (select id from news_event order by seen_at desc offset {int(max_rows)});",
+        "insert into news_meta (id, updated_at, last_query_end, window_days, source_name, source_url, last_run) values (1, now(), "
+        + f"{_q(run_end)}, {int(window_days)}, {_q(SOURCE_NAME)}, {_q(SOURCE_URL)}, {_q(json.dumps(counts))}::jsonb) "
+        + "on conflict (id) do update set updated_at = excluded.updated_at, last_query_end = excluded.last_query_end, "
+        + "window_days = excluded.window_days, source_name = excluded.source_name, source_url = excluded.source_url, last_run = excluded.last_run;",
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def read_csv(path: Path) -> list[dict]:
+    with path.open(encoding="utf-8") as f:
+        return list(csv.DictReader(f))
