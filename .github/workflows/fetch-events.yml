@@ -76,8 +76,13 @@ jobs:
               since=$(psql "$DATABASE_URL" -Atc "select to_char(last_query_end at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') from public.news_meta where id = 1")
             fi
             echo "Database: ${size} MB of ${limit} MB (${free} MB free). Last read up to: ${since:-never}"
-            # Keep at least 3 MB free for everything else: when it is tighter, only tidy up.
-            if [ "$free" -lt 3 ]; then mode=tidy; window=7; echo "::warning::The database is nearly full (${free} MB free): no new events this run, older ones removed"; fi
+            # The free plan (500 MB) stops at a hard limit, so there we keep 3 MB spare and only tidy up.
+            # On Supabase Pro the disk grows by itself, so a big database must not stop the news:
+            # the news tables are capped (at most $rows events, a few tens of MB), so adding never
+            # grows the database by more than that. Before 25 Dec 2026 this check stopped all news
+            # once the whole database passed 8 GB, which left the site saying "New today 0".
+            if [ "$limit" -lt 1000 ] && [ "$free" -lt 3 ]; then mode=tidy; window=7; echo "::warning::The database is nearly full (${free} MB free): no new events this run, older ones removed"; fi
+            if [ "$limit" -ge 1000 ] && [ "$free" -lt 0 ]; then echo "::notice::The database (${size} MB) is past the ${limit} MB included on the plan; news still loads (its tables are capped)"; fi
           else
             echo "::notice::SUPABASE_DB_URL not set: fetching only, nothing loaded"
           fi
