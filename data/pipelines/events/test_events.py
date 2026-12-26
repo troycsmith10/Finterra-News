@@ -53,6 +53,13 @@ class Classify(unittest.TestCase):
         for title, kind in cases.items():
             self.assertEqual(events.classify(title), kind, title)
 
+    def test_share_tips_are_never_kept(self):
+        for title in ["GAIL, PNB, HAL: Best PSU stocks to buy before Budget; check target prices",
+                      "Analysts upgrade BHP to outperform", "Rio Tinto shares to watch this week"]:
+            evs, counts = events.to_events([art(title, "https://www.reuters.com/t")], THINGS)
+            self.assertEqual(evs, [], title)
+            self.assertEqual(counts["share_tips_left_out"], 1, title)
+
     def test_company_kinds_need_a_company(self):
         evs, counts = events.to_events([art("Copper output falls to 25-year low", "https://www.reuters.com/x")], THINGS)
         self.assertEqual(evs, [])

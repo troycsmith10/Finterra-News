@@ -23,6 +23,10 @@ company,org-a,Anglo Pacific Holdings,,,,f,3
 company,org-b,Anglo Pacific Holdings,,,,f,3
 company,org-gov,Government of Chile,,,,f,9
 company,co-cik-2,BORGWARNER INC,,,,t,0
+company,co-dave,Dave Inc,,,,t,0
+company,co-odisha,Odisha,,,,f,5
+company,co-small,Glenmorangie,,,,f,1
+place,odisha,Odisha,,,,f,0
 site,mine-kamoa,Kamoa-Kakula Copper Mine,mine,25.6,-10.8,f,0
 site,port-x,Port of Big Harbour,port,1,1,f,0
 site,plant-twin-1,Hekinan power station,power_plant,137,34.8,f,0
@@ -78,6 +82,11 @@ class Tagging(unittest.TestCase):
         self.assertNotIn("co-north", slugs("Northern Minerals boom hits roads"))
         self.assertNotIn("co-mint", slugs("Mint workers strike at Royal mint"))
         self.assertNotIn("org-gov", slugs("Government of Chile raises copper royalties"))
+
+    def test_one_word_names_that_mean_someone_or_somewhere_else(self):
+        self.assertNotIn("co-dave", slugs("Regulators urge rejection of Dave's bank charter bid"))
+        self.assertNotIn("co-odisha", slugs("Odisha law commission recommends reform"))
+        self.assertNotIn("co-small", slugs("Glenmorangie distillery fire"))   # not listed, owns one site
 
     def test_sites_need_their_word_and_a_unique_name(self):
         self.assertIn("mine-kamoa", slugs("Flooding halts Kamoa-Kakula mine in Congo"))

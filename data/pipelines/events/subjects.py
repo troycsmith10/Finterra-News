@@ -68,6 +68,27 @@ def load_common_words(path: Path = HERE / "common_words.txt.gz") -> set[str]:
 COMMON = load_common_words() if (HERE / "common_words.txt.gz").exists() else set()
 
 
+def load_proper_nouns(path: Path = HERE / "proper_nouns.txt.gz") -> set[str]:
+    """First names, surnames and places in Webster's Second ("Dave", "Elon", "Victoria"), lower-case."""
+    if not path.exists():
+        return set()
+    with gzip.open(path, "rt", encoding="utf-8") as f:
+        return {w.strip().lower() for w in f if w.strip()}
+
+
+PROPER = load_proper_nouns()
+# One-word company names that headlines mostly use for someone or something else.
+NOT_ONE_WORD = {"edison", "odisha", "orissa", "musk", "trump", "biden", "putin", "modi", "xi", "lincoln", "johnson", "wilson",
+                "harris", "taylor", "martin", "walker", "jordan", "victoria", "phoenix", "apollo", "mercury", "atlas", "titan", "orion",
+                "delta", "united", "amazonas", "texas", "dakota", "georgia", "carolina", "kerala", "punjab", "gujarat", "bengal",
+                "sichuan", "shandong", "shanxi", "shaanxi", "xinjiang", "guangdong", "jiangsu", "zhejiang", "henan", "hebei", "hunan",
+                "hubei", "yunnan", "guizhou", "anhui", "fujian", "jiangxi", "liaoning", "jilin", "heilongjiang", "gansu", "ningxia",
+                "qinghai", "tibet", "hainan", "chongqing", "tianjin", "shanghai", "beijing", "shenzhen", "guangzhou", "wuhan",
+                "jharkhand", "chhattisgarh", "maharashtra", "karnataka", "rajasthan", "telangana", "andhra", "assam", "bihar",
+                "queensland", "tasmania", "ontario", "quebec", "alberta", "manitoba", "saskatchewan", "yukon", "nunavut", "sonora",
+                "chihuahua", "oaxaca", "antofagasta", "atacama", "katanga", "kivu", "siberia", "kuzbass", "yakutia", "sakhalin"}
+
+
 def is_common(word: str, common: set[str] = COMMON) -> bool:
     """An everyday word, counting simple plurals and endings ("motors", "mining", "united")."""
     w = word.lower().replace("’", "'")
@@ -156,7 +177,8 @@ class Name:
     slug: str
 
 
-def company_lookup_names(name: str, listed: bool, common: set[str] = COMMON) -> list[tuple[str, bool]]:
+def company_lookup_names(name: str, listed: bool, common: set[str] = COMMON, owns: int = 0,
+                         place_names: frozenset[str] | set[str] = frozenset()) -> list[tuple[str, bool]]:
     """(name, exact capitals?) pairs that are safe to look for, following the rules at the top."""
     out = []
     for n, legal in company_names(name):
@@ -167,8 +189,10 @@ def company_lookup_names(name: str, listed: bool, common: set[str] = COMMON) -> 
         everyday = [is_common(w, common) or w.lower() in GENERIC or w.isdigit() for w in ws]
         if len(ws) == 1:
             w = ws[0]
-            # One word: only distinctive words of 4+ letters ("Glencore", "Freeport-McMoRan").
-            if everyday[0] or len(w) < 4 or w.isupper() and len(w) < 4:
+            # One word: only distinctive words of 5+ letters ("Glencore", "Freeport-McMoRan"), never a first name,
+            # surname or place ("Dave", "Elon", "Edison", "Odisha"), and only for listed companies or bigger owners.
+            low = w.lower()
+            if everyday[0] or len(w) < 5 or low in PROPER or low in NOT_ONE_WORD or low in place_names or not (listed or owns >= 3):
                 continue
             out.append((n, False))       # starts with a capital, any capitals after ("BorgWarner" for "BORGWARNER INC")
             continue
@@ -269,6 +293,9 @@ def build_index(rows: list[dict], known: list) -> NameIndex:
     taken = {t.name.lower() for t in known if t.kind in {"country", "good"} or t.slug.startswith("chokepoint-")}
     for names in list(COUNTRY_ALIASES.values()) + list(GOODS.values()) + list(CHOKEPOINT_ALIASES.values()):
         taken |= {n.lower() for n in names}
+    # Every place in the database (countries, states, provinces, cities): never a one-word company or a site's short name.
+    places = {r["name"].lower() for r in rows if r["kind"] == "place" and r.get("name")}
+    taken |= places
     index = NameIndex()
 
     # Companies: the best company for each name; a tie means we can't tell, so nobody gets it.
@@ -278,7 +305,7 @@ def build_index(rows: list[dict], known: list) -> NameIndex:
             continue
         listed = str(r.get("listed")).lower() in {"t", "true", "1"}
         score = (2 if r["slug"] in known_slugs else 0,) + company_score(r)
-        for n, exact in company_lookup_names(r["name"], listed):
+        for n, exact in company_lookup_names(r["name"], listed, owns=int(r.get("owns") or 0), place_names=places):
             key = tuple(w.lower() for w, _, _ in tokens(n))
             if " ".join(key) in taken:
                 continue

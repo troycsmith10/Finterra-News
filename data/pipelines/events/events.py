@@ -96,7 +96,8 @@ TYPES: list[tuple[str, str, str]] = [
     ("deal", "Deals and stakes",
      r"\bacquir(e|es|ed|ing)\b|\bacquisitions?\b|\bmergers?\b|\bmerg(e|es|ed|ing) with\b|\btakeovers?\b|\bbuy-?outs?\b"
      r"|\b(buys?|bought|sells?|sold|takes?|took|raises?|cuts?|lifts?|offloads?|divests?) (a |an |its |the )?(\d+(\.\d+)?% )?(majority |minority |controlling )?stakes?\b"
-     r"|\bstake (in|sale)\b|\bjoint venture\b|\b(bid|offer) for\b|\bdivest(s|ed|ment|iture)?\b|\bspin-?offs?\b|\bto buy\b|\bagrees? to (buy|sell)\b"),
+     r"|\bstake (in|sale)\b|\bjoint venture\b|\b(bid|offer) for\b|\bdivest(s|ed|ment|iture)?\b|\bspin-?offs?\b"
+     r"|\b(agrees?|agreed|plans?|planned|weighs?|seeks?|moves?) to (buy|sell|acquire|merge)\b"),
     ("results", "Results and output",
      r"\b(quarterly|annual|half-?year|first-?half|second-?half|full-?year|first-?quarter|second-?quarter|third-?quarter|fourth-?quarter|q[1-4]|fy\d{2,4})\b[^.]{0,25}\b(results?|earnings|profits?|loss(es)?|revenues?|sales|output|production)\b"
      r"|\b(profits?|revenues?|earnings|net income|sales|output|production)\b[^.]{0,25}\b(rises?|rose|falls?|fell|jumps?|jumped|drops?|dropped|slumps?|slumped|surges?|surged|climbs?|climbed|declines?|declined|beats?|misses?|missed|doubles?|doubled|halves|halved|record)\b"
@@ -104,7 +105,7 @@ TYPES: list[tuple[str, str, str]] = [
     ("project", "New projects",
      r"\bfinal investment decision\b|\bFID\b|\b(first|commercial) (ore|oil|gas|production|cargo|shipment|concentrate|copper|lng)\b"
      r"|\b(starts?|started|begins?|began|launch(es|ed)?|resumes?|resumed|restarts?|restarted) (production|operations|construction|output|mining|drilling)\b"
-     r"|\b(commissions?|commissioned|commissioning)\b|\bexpansions?\b|\bnew (mine|plant|refinery|smelter|terminal|factory|fab|project|field)\b|\bbreaks? ground\b"
+     r"|\b(commissioned|commissioning)\b|\bexpansions?\b|\bnew (mine|plant|refinery|smelter|terminal|factory|fab|project|field)\b|\bbreaks? ground\b"
      r"|\b(approves?|approved|green-?lights?|green-?lit) (\w+ ){0,3}(project|mine|plant|expansion|development|pipeline|terminal)\b|\bdiscover(s|ed|y|ies)\b"),
     ("legal", "Courts and regulators",
      r"\blawsuits?\b|\bsues?\b|\bsued\b|\bcourts?\b|\bfined?\b|\bfines\b|\bpenalt(y|ies)\b|\bprobes?\b|\binvestigat(e|es|ed|ion|ions)\b"
@@ -124,6 +125,16 @@ NOT_EVENTS = re.compile(
     r"|\bheart attack\b|\bpanic attack\b|\bfire(s|d)? (up|back)\b|\bceasefire\b|\bfirework|\bfiring\b"
     r"|\bflood of\b|\bquake-?proof\b|\bboxing\b|\bfootball\b|\bsoccer\b|\bcricket\b|\bmatch\b|\bmovie\b|\bfilm\b|\balbum\b"
     r"|\bopinion:|\bquiz\b|\bhoroscope\b|\bto flood\b|\bflood(s|ed|ing)? (\w+ ){0,3}with\b",
+    re.I,
+)
+
+# Share tips and ratings are never kept, whoever wrote them (FCA: we show facts, never a view on a share):
+# "Best stocks to buy", "target price", "upgrade to buy", "shares to watch", "multibagger", ...
+INVESTMENT_TIPS = re.compile(
+    r"\b(stocks?|shares?|equities|picks?) to (buy|sell|watch|avoid|hold|accumulate)\b|\b(buy|sell|hold),? or (sell|hold|buy)\b"
+    r"|\b(target|fair) prices?\b|\bprice targets?\b|\btop (stock )?picks?\b|\bshould you (buy|sell)\b|\b(buy|sell|hold|neutral) (rating|call|recommendation)s?\b"
+    r"|\b(upgrades?|upgraded|downgrades?|downgraded)\b|\b(outperform|underperform|overweight|underweight)\b|\bmulti-?baggers?\b"
+    r"|\bstock (tips?|ideas?|recommendations?|to buy)\b|\bbest (\w+ ){0,3}(stocks|shares)\b|\b(stocks|shares) (that )?could (soar|double|rally)\b|\bbuy the dip\b",
     re.I,
 )
 
@@ -541,6 +552,9 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
         title = clean_title(a.get("title", ""))
         if len(title) < 15:
             counts["no_event_words"] += 1
+            continue
+        if INVESTMENT_TIPS.search(title):
+            counts["share_tips_left_out"] = counts.get("share_tips_left_out", 0) + 1
             continue
         kind = classify(title)
         if not kind:

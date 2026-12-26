@@ -2,6 +2,7 @@
 -- countries, goods and sites in the site's search list (apps/web/public/search/core.json):
 --   companies: every company that is listed (a ticker, ISIN or SEC number) or owns
 --              or runs at least one site on our map;
+--   places:    every place name, so a one-word company called after a place is never used;
 --   sites:     named mines, fields, ports, terminals, refineries, steel, chemical
 --              and big power plants (not wind or solar farms: they are named after
 --              villages, which headlines use for other things).
@@ -24,6 +25,10 @@ from (
   where e.kind = 'facility'
     and f.facility_type in ('mine', 'oil_gas_field', 'port', 'lng_terminal', 'coal_terminal', 'refinery', 'steel_plant', 'chemical_plant', 'chip_fab', 'power_plant')
     and not (f.facility_type = 'power_plant' and e.name ~* '\m(wind|solar|photovoltaic|pv|biomass|biogas)\M')
+  union all
+  -- Place names (countries, states, provinces, cities): never used as a one-word company name.
+  select 'place', e.slug, e.name, null, null, null, false, 0
+  from entity e where e.kind = 'place'
 ) s
-where kind = 'site' or listed or owns > 0
+where kind in ('site', 'place') or listed or owns > 0
 order by kind, slug
