@@ -16,6 +16,22 @@ shutdowns, policy changes and protests.
   (countries and their common names, the goods in `GOODS`, the companies in
   `companies.json`, chokepoints, and named mines, ports and oil and gas fields).
   The same story on several websites becomes one event with a count.
+- **Tagged by slug to our own database (26 Dec 2026):** besides the search list and
+  `companies.json`, the job reads every listed or site-owning company and every named site
+  from the database (`subjects.sql` -> `subjects.csv`) and tags each story to their page slug.
+  `subjects.py` holds the rules (everyday-word names need their capitals and a listing,
+  shared names are skipped, sites need their word, e.g. "mine"). Each tag keeps the headline's
+  words that made it (`news_event_about.matched`), and the run log lists every company and
+  site tag so a wrong one is easy to spot. Everyday words: Webster's Second (1934, public
+  domain), `common_words.txt.gz`.
+- **Company news kinds:** deals and stakes, results and output, new projects, courts and
+  regulators, and leadership changes, kept only when the headline names a company or site.
+  Off until the repository variable `NEWS_COMPANY_KINDS` is `on` (switch it on with the
+  website release that shows them).
+- **A page's own news:** `events_for_subject(kind, slug, ...)` (db/migrations/0127) gives a
+  company's news together with the companies it owns (half or more) and its sites (a quarter
+  or more), each story saying which it names. Facts only: headlines as written, no tone or
+  rating next to a company.
 - **Where it goes on the map:** the most precise place the headline names (a
   site, then a chokepoint, then the middle of a country). Events about only a
   company or a good have no point on the map; we never guess.
@@ -26,7 +42,9 @@ shutdowns, policy changes and protests.
 | --- | --- |
 | `fetch_gdelt.py` | reads the 15-minute files since the last run (at most 24 hours) |
 | `events.py` | the word rules, the list of things on our map, and the SQL |
-| `companies.json` | companies to look for, with the names news uses for them |
+| `companies.json` | companies checked by hand, with the names news uses for them (they win any shared name) |
+| `subjects.sql` / `subjects.py` | every listed or site-owning company and named site in the database, and the rules for their names |
+| `common_words.txt.gz` | everyday English words (Webster's Second, public domain), so "Shell" or "Mint" alone never tags a company |
 | `run.py` | `fetch` then `build`, as the GitHub job runs them |
 | `test_events.py` | tests: `python -m unittest discover -s data/pipelines/events -p 'test_*.py'` |
 

@@ -34,9 +34,39 @@ class Classify(unittest.TestCase):
             self.assertEqual(events.classify(title), kind, title)
 
     def test_not_events(self):
-        for title in ["Glencore fires CEO after losses", "Stocks close higher as oil prices fall",
-                      "BHP strikes deal with Chinese buyer", "Copper miner closes acquisition of rival"]:
+        for title in ["Stocks close higher as oil prices fall", "BHP strikes deal with Chinese buyer"]:
             self.assertIsNone(events.classify(title), title)
+
+    def test_company_kinds(self):
+        cases = {
+            "Glencore fires CEO after losses": "leadership",
+            "Copper miner closes acquisition of rival": "deal",
+            "Rio Tinto buys 15% stake in lithium developer": "deal",
+            "Codelco copper output falls to 25-year low": "results",
+            "Fortescue reports record profit": "results",
+            "Woodside takes final investment decision on Scarborough": "project",
+            "Freeport starts production at new smelter": "project",
+            "Vale sued over dam collapse": "accident",        # the older kinds come first
+            "Regulator fines Shell over North Sea leak reporting": "legal",
+            "Anglo American names new chief executive": "leadership",
+        }
+        for title, kind in cases.items():
+            self.assertEqual(events.classify(title), kind, title)
+
+    def test_share_tips_are_never_kept(self):
+        for title in ["GAIL, PNB, HAL: Best PSU stocks to buy before Budget; check target prices",
+                      "Analysts upgrade BHP to outperform", "Rio Tinto shares to watch this week"]:
+            evs, counts = events.to_events([art(title, "https://www.reuters.com/t")], THINGS)
+            self.assertEqual(evs, [], title)
+            self.assertEqual(counts["share_tips_left_out"], 1, title)
+
+    def test_company_kinds_need_a_company(self):
+        evs, counts = events.to_events([art("Copper output falls to 25-year low", "https://www.reuters.com/x")], THINGS)
+        self.assertEqual(evs, [])
+        self.assertEqual(counts["not_about_a_company"], 1)
+        evs, _ = events.to_events([art("BHP copper output falls in Chile", "https://www.reuters.com/y")], THINGS)
+        self.assertEqual([e.type for e in evs], ["results"])
+        self.assertEqual(evs[0].matched["org-e100000000015"], "BHP")
 
 
 class Things(unittest.TestCase):
@@ -87,6 +117,7 @@ class ToEvents(unittest.TestCase):
         evs, counts = events.to_events([art("Strike at O'Brien's coal mine in Australia by union workers", "https://x.example/'1")], THINGS)
         sql = events.to_sql(evs, 14, 3000, "2026-12-01T13:00:00Z", counts)
         self.assertIn("O''Brien", sql)
+        self.assertIn("matched) values", sql)
 
 
 class GkgFiles(unittest.TestCase):
