@@ -26,6 +26,10 @@ on:
         description: "Company news kinds for this run: on or off (empty = the NEWS_COMPANY_KINDS variable)"
         required: false
         default: ""
+      since:
+        description: "Read from this time (e.g. 2026-12-25T00:00:00Z; at most 24 hours back) instead of the last run, to test the rules"
+        required: false
+        default: ""
   push:
     branches: [main]
     paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql", "db/migrations/0127_news_subjects.sql"]
@@ -104,7 +108,7 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: 2. Read GDELT's news files since the last run
         if: steps.room.outputs.mode == 'add'
-        run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ steps.room.outputs.since }}"
+        run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ inputs.since || steps.room.outputs.since }}"
       - name: 3a. Read the companies and sites a story can be tagged to (read-only)
         if: steps.room.outputs.mode == 'add' && env.DATABASE_URL != ''
         shell: bash
