@@ -6,7 +6,8 @@ name: Fetch news events
 # a credit and a link, which the site shows next to every event).
 #   1. room check: how full the database is, and when we last read
 #   2. run.py fetch  reads GDELT's 15-minute news files since the last run (about 48)
-#   3. run.py build  keeps headlines that are events about things on our map
+#   3. run.py build  keeps headlines that are events about things on our map, tagged by slug to
+#      every listed or site-owning company and every named site in the database (subjects.sql)
 #   4. on main: adds them to the database and drops events older than the window
 #      (14 days on the free database, 90 after upgrading)
 # This public repository holds ONLY the news job, so it runs on GitHub's free minutes
@@ -20,9 +21,14 @@ on:
   schedule:
     - cron: "11 */2 * * *"
   workflow_dispatch:
+    inputs:
+      company_kinds:
+        description: "Company news kinds for this run: on or off (empty = the NEWS_COMPANY_KINDS variable)"
+        required: false
+        default: ""
   push:
     branches: [main]
-    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql"]
+    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql", "db/migrations/0127_news_subjects.sql"]
 
 permissions:
   contents: read
@@ -43,6 +49,9 @@ jobs:
       # Database size in MB: 8,000 on Supabase Pro (the default here). If the plan ever
       # changes, set the repository variable DB_LIMIT_MB (Settings > Secrets and variables > Actions > Variables).
       DB_LIMIT_MB: ${{ vars.DB_LIMIT_MB }}
+      # Company news kinds (deals, results, projects, courts, leadership): set the repository variable
+      # NEWS_COMPANY_KINDS to "on" once the website release that shows them is live. Off by default.
+      NEWS_COMPANY_KINDS: ${{ inputs.company_kinds || vars.NEWS_COMPANY_KINDS }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -53,6 +62,7 @@ jobs:
             apps/web/public/geo/countries-110m.geojson
             db/migrations/0023_news_events.sql
             db/migrations/0025_news_facts.sql
+            db/migrations/0127_news_subjects.sql
           sparse-checkout-cone-mode: false
       - name: Test the rules
         run: python3 -m unittest discover -s data/pipelines/events -p 'test_*.py'
@@ -69,6 +79,8 @@ jobs:
               psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0023_news_events.sql
               # The News page's one-fact-per-story lookup (read-only function, no data).
               psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0025_news_facts.sql
+              # Company news kinds and each page's own news (a company with what it owns). Adds only.
+              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0127_news_subjects.sql
             fi
             size=$(psql "$DATABASE_URL" -Atc "select pg_database_size(current_database()) / 1048576")
             free=$((limit - size))
@@ -93,6 +105,19 @@ jobs:
       - name: 2. Read GDELT's news files since the last run
         if: steps.room.outputs.mode == 'add'
         run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ steps.room.outputs.since }}"
+      - name: 3a. Read the companies and sites a story can be tagged to (read-only)
+        if: steps.room.outputs.mode == 'add' && env.DATABASE_URL != ''
+        shell: bash
+        run: |
+          # Every listed or site-owning company and every named site, by its page slug (subjects.sql).
+          # If this fails the job still runs, tagging to the search list and companies.json only.
+          mkdir -p "$WORK"
+          if { echo "copy ("; grep -v '^[[:space:]]*--' data/pipelines/events/subjects.sql; echo ") to stdout with csv header;"; } \
+               | psql "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 > "$WORK/subjects.csv"; then
+            echo "Companies and sites to look for: $(($(wc -l < "$WORK/subjects.csv") - 1))"
+          else
+            rm -f "$WORK/subjects.csv"; echo "::warning::Could not read companies and sites; tagging to the search list only this run"
+          fi
       - name: 3. Keep the events about things on our map
         if: steps.room.outputs.mode == 'add'
         run: |

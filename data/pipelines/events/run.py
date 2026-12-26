@@ -4,7 +4,9 @@ The events job, in two steps (see .github/workflows/fetch-events.yml):
   python run.py fetch WORK --since 2026-12-01T00:00:00Z [--until ...]
       reads GDELT's 15-minute news files since the last run -> WORK/articles.json, WORK/searches.json
   python run.py build WORK --window-days 14 --max-rows 3000 --run-end ...
-      turns them into events -> WORK/load.sql (for psql) and WORK/summary.json
+      turns them into events -> WORK/load.sql (for psql) and WORK/summary.json.
+      When WORK/subjects.csv is there (the workflow saves it from subjects.sql), stories are also
+      tagged to every listed or site-owning company and every named site in the database.
 
 The window and row limit come from the database room check in the workflow:
 a small window on the free database, a longer one after upgrading.
@@ -15,6 +17,7 @@ from __future__ import annotations
 import argparse
 import collections
 import json
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -33,6 +36,9 @@ def main() -> None:
     ap.add_argument("--window-days", type=int, default=14)
     ap.add_argument("--max-rows", type=int, default=3000)
     ap.add_argument("--run-end")
+    # Company news kinds (deals, results, projects, courts, leadership) go live with the site that can show them:
+    # the repository variable NEWS_COMPANY_KINDS=on switches them on (off: those stories are counted, not kept).
+    ap.add_argument("--company-kinds", choices=["on", "off"], default=os.environ.get("NEWS_COMPANY_KINDS") or "off")
     a = ap.parse_args()
     a.work.mkdir(parents=True, exist_ok=True)
 
@@ -52,8 +58,13 @@ def main() -> None:
 
     articles = json.loads((a.work / "articles.json").read_text(encoding="utf-8"))
     searches = json.loads((a.work / "searches.json").read_text(encoding="utf-8"))
-    things = events.load_things()
-    evs, counts = events.to_events(articles, things)
+    subjects_csv = a.work / "subjects.csv"
+    things = events.load_things(subjects_csv=subjects_csv)
+    index_size = things.index.size if things.index is not None else 0
+    print(f"Names to look for: {len(things)} patterns + {index_size} database names"
+          + ("" if index_size else " (no subjects.csv: search list and companies.json only)"), flush=True)
+    evs, counts = events.to_events(articles, things, company_kinds=a.company_kinds == "on")
+    print(f"Company news kinds: {a.company_kinds}", flush=True)
     run_end = a.run_end or searches["to"]
     (a.work / "load.sql").write_text(events.to_sql(evs, a.window_days, a.max_rows, run_end, counts), encoding="utf-8")
     summary = {
@@ -63,15 +74,24 @@ def main() -> None:
         "by_type": collections.Counter(e.type for e in evs).most_common(),
         "on_the_map": sum(e.lon is not None for e in evs),
         "most_mentioned": collections.Counter(t.name for e in evs for t in e.about).most_common(15),
+        "database_names": index_size,
+        "tagged_by_kind": collections.Counter(t.kind for e in evs for t in e.about).most_common(),
+        "stories_naming_a_company": sum(any(t.kind == "company" for t in e.about) for e in evs),
         "files_read": len(searches["files"]),
         "files_with_problems": [f for f in searches["files"] if f.get("problem")],
         "examples": [{"type": e.type, "title": e.title, "domain": e.domain, "tone": e.tone, "sources": 1 + len(e.also),
                       "about": [t.slug for t in e.about]} for e in evs[-60:]],
+        # Every company and site tag with the words that made it, so a wrong tag is easy to spot and stop.
+        "company_and_site_tags": [{"title": e.title, "type": e.type, "tags": {t.slug: e.matched.get(t.slug) for t in e.about if t.kind in ("company", "site")}}
+                                  for e in evs if any(t.kind in ("company", "site") for t in e.about)][-300:],
     }
     (a.work / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
-    print(json.dumps({k: summary[k] for k in ("counts", "by_type", "on_the_map", "most_mentioned")}))
+    print(json.dumps({k: summary[k] for k in ("counts", "by_type", "on_the_map", "most_mentioned", "tagged_by_kind", "stories_naming_a_company")}))
     for e in summary["examples"]:
         print(f"  [{e['type']}] {e['title']}  ({e['domain']}; {', '.join(e['about'])})")
+    print("Company and site tags (the headline's words -> our page):")
+    for e in summary["company_and_site_tags"]:
+        print(f"  [{e['type']}] {e['title']}  <- " + "; ".join(f"{w!r} -> {s}" for s, w in e["tags"].items()))
 
 
 if __name__ == "__main__":

@@ -12,7 +12,8 @@
 --   * news_event        one row per story (the same story on several websites is one row;
 --                       "sources" counts the websites, "also" lists up to 8 of the others)
 --   * news_event_about  what each story is about: countries (ISO3 slug), companies
---                       ('org-<gem id>'), goods ('copper') and sites ('chokepoint-suez-canal')
+--                       (their page slug: 'org-<gem id>', 'co-cik-<sec number>', ...), goods ('copper')
+--                       and sites ('chokepoint-suez-canal', 'mine-...'), with the words that named each
 --   * news_meta         when the job last ran and what it kept
 --   * events_for(slugs, since, types, limit)  events about any of the given slugs (newest first)
 --   * events_map(since, types)                events with a point on the map
@@ -28,7 +29,8 @@ create table if not exists public.news_event (
   domain          text not null default '',
   source_country  text,                             -- where the website is based (not where the event is)
   event_type      text not null check (event_type in
-                    ('strike', 'sanctions', 'trade_restriction', 'disaster', 'outage', 'conflict', 'accident', 'policy', 'protest')),
+                    ('strike', 'sanctions', 'trade_restriction', 'disaster', 'outage', 'conflict', 'accident', 'policy', 'protest',
+                     'deal', 'results', 'project', 'legal', 'leadership')),  -- the last five: company news (0127)
   sources         integer not null default 1,
   also            jsonb not null default '[]'::jsonb,   -- [{domain, url}] the same story elsewhere
   tone            real,                             -- GDELT's average tone of the wording: below 0 negative, above 0 positive (mostly -10 to +10)
@@ -49,6 +51,8 @@ create table if not exists public.news_event_about (
   primary key (event_id, slug)
 );
 alter table public.news_event_about add column if not exists pos smallint not null default 0;
+-- The headline's own words that named it ("Zijin" for Zijin Mining Group), so every tag can be checked (26 Dec 2026).
+alter table public.news_event_about add column if not exists matched text;
 create index if not exists news_event_about_slug_idx on public.news_event_about (slug);
 
 create table if not exists public.news_meta (
@@ -90,6 +94,11 @@ as $$
     when 'accident' then 'Accident'
     when 'policy' then 'Policy change'
     when 'protest' then 'Protest'
+    when 'deal' then 'Deals and stakes'
+    when 'results' then 'Results and output'
+    when 'project' then 'New projects'
+    when 'legal' then 'Courts and regulators'
+    when 'leadership' then 'Leadership changes'
     else p_type end;
 $$;
 
@@ -103,7 +112,7 @@ as $$
     'sourceCountry', e.source_country, 'type', e.event_type, 'typeLabel', news_event_label(e.event_type),
     'sources', e.sources, 'also', e.also, 'tone', e.tone, 'lon', e.lon, 'lat', e.lat,
     'place', case when e.place_slug is null then null else jsonb_build_object('slug', e.place_slug, 'name', e.place_name) end,
-    'about', coalesce((select jsonb_agg(jsonb_build_object('slug', a.slug, 'name', a.name, 'kind', a.kind) order by a.pos)
+    'about', coalesce((select jsonb_agg(jsonb_strip_nulls(jsonb_build_object('slug', a.slug, 'name', a.name, 'kind', a.kind, 'matched', a.matched)) order by a.pos)
                        from news_event_about a where a.event_id = e.id), '[]'::jsonb));
 $$;
 

@@ -1,5 +1,5 @@
 """
-News events for FinTerra: which news stories are about the places, goods,
+News events for Cartonyx: which news stories are about the places, goods,
 companies and sites on our map, and what kind of event each one is.
 
 Source: the GDELT Project's Global Knowledge Graph files (https://www.gdeltproject.org/).
@@ -40,6 +40,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+import sys as _sys  # noqa: E402
+_sys.path.insert(0, str(HERE))
+import subjects as subjects_mod  # noqa: E402
 ROOT = HERE.parents[2]
 
 SOURCE_NAME = "The GDELT Project"
@@ -88,7 +91,29 @@ TYPES: list[tuple[str, str, str]] = [
      r"|\bprice controls?\b|\bnew tax\b|\btax (hike|rise|increase)s?\b"),
     ("protest", "Protest",
      r"\bprotest(s|ers|ors|ed|ing)?\b|\bdemonstrat(ion|ions|ors)\b|\briots?\b|\bunrest\b|\broad ?blocks?\b"),
+    # Company news (26 Dec 2026): kept only when the headline names a company or a site on our map
+    # (COMPANY_TYPES), so "Copper output falls" alone is not kept but "Codelco copper output falls" is.
+    ("deal", "Deals and stakes",
+     r"\bacquir(e|es|ed|ing)\b|\bacquisitions?\b|\bmergers?\b|\bmerg(e|es|ed|ing) with\b|\btakeovers?\b|\bbuy-?outs?\b"
+     r"|\b(buys?|bought|sells?|sold|takes?|took|raises?|cuts?|lifts?|offloads?|divests?) (a |an |its |the )?(\d+(\.\d+)?% )?(majority |minority |controlling )?stakes?\b"
+     r"|\bstake (in|sale)\b|\bjoint venture\b|\b(bid|offer) for\b|\bdivest(s|ed|ment|iture)?\b|\bspin-?offs?\b|\bto buy\b|\bagrees? to (buy|sell)\b"),
+    ("results", "Results and output",
+     r"\b(quarterly|annual|half-?year|first-?half|second-?half|full-?year|first-?quarter|second-?quarter|third-?quarter|fourth-?quarter|q[1-4]|fy\d{2,4})\b[^.]{0,25}\b(results?|earnings|profits?|loss(es)?|revenues?|sales|output|production)\b"
+     r"|\b(profits?|revenues?|earnings|net income|sales|output|production)\b[^.]{0,25}\b(rises?|rose|falls?|fell|jumps?|jumped|drops?|dropped|slumps?|slumped|surges?|surged|climbs?|climbed|declines?|declined|beats?|misses?|missed|doubles?|doubled|halves|halved|record)\b"
+     r"|\b(reports?|posts?|swings? to) (a |an )?(record |bigger |smaller |surprise )?(profits?|loss(es)?|revenues?|results|earnings)\b|\bproduction (report|update|guidance)\b|\b(raises?|cuts?|lowers?|keeps?) (\w+ )?guidance\b"),
+    ("project", "New projects",
+     r"\bfinal investment decision\b|\bFID\b|\b(first|commercial) (ore|oil|gas|production|cargo|shipment|concentrate|copper|lng)\b"
+     r"|\b(starts?|started|begins?|began|launch(es|ed)?|resumes?|resumed|restarts?|restarted) (production|operations|construction|output|mining|drilling)\b"
+     r"|\b(commissions?|commissioned|commissioning)\b|\bexpansions?\b|\bnew (mine|plant|refinery|smelter|terminal|factory|fab|project|field)\b|\bbreaks? ground\b"
+     r"|\b(approves?|approved|green-?lights?|green-?lit) (\w+ ){0,3}(project|mine|plant|expansion|development|pipeline|terminal)\b|\bdiscover(s|ed|y|ies)\b"),
+    ("legal", "Courts and regulators",
+     r"\blawsuits?\b|\bsues?\b|\bsued\b|\bcourts?\b|\bfined?\b|\bfines\b|\bpenalt(y|ies)\b|\bprobes?\b|\binvestigat(e|es|ed|ion|ions)\b"
+     r"|\bcharged\b|\bsettle(s|d|ment)\b|\bantitrust\b|\bregulators?\b|\bverdict\b|\bruling\b|\bconvicted\b|\bguilty\b"),
+    ("leadership", "Leadership changes",
+     r"\b(ceo|chief executive|chairman|chairwoman|chair|cfo|chief financial officer|boss|managing director)\b[^.]{0,40}\b(appointed|named|steps? down|stepping down|resigns?|resigned|quits?|retires?|retiring|replaced|ousted|fired|sacked|exits?|leaves?|to leave|departs?)\b"
+     r"|\b(appoints?|names?|hires?|picks?|taps?) (\w+ ){0,4}(as )?(new )?(ceo|chief executive|chairman|chairwoman|cfo|chief financial officer|boss)\b|\bnew (ceo|chief executive|chairman|chairwoman|cfo|boss)\b|\bfires (its )?(ceo|chief executive|boss|chairman)\b"),
 ]
+COMPANY_TYPES = {"deal", "results", "project", "legal", "leadership"}
 TYPE_LABEL = {k: label for k, label, _ in TYPES}
 _TYPE_RE = [(k, re.compile(p, re.I)) for k, _, p in TYPES]
 
@@ -131,7 +156,7 @@ class Thing:
     slug: str
     kind: str          # country | company | good | site
     name: str
-    pattern: re.Pattern
+    pattern: re.Pattern | None       # None: found through the name index (subjects.csv), not a pattern
     lon: float | None = None
     lat: float | None = None
     needs: re.Pattern | None = None   # sites: the headline must also say "mine", "port", ...
@@ -323,8 +348,15 @@ def country_points(path: Path) -> dict[str, tuple[float, float]]:
     return out
 
 
-def load_things(root: Path = ROOT) -> list[Thing]:
-    """Everything a headline can be about, from the site's own search list and companies.json."""
+class ThingList(list):
+    """The things a headline can name, plus the name index for the database's companies and sites."""
+    index: "subjects_mod.NameIndex | None" = None
+
+
+def load_things(root: Path = ROOT, subjects_csv: Path | None = None) -> ThingList:
+    """Everything a headline can be about: the site's own search list, companies.json and,
+    when the job has read it from the database, subjects.csv (every listed or site-owning
+    company and every named site, by its slug)."""
     core = json.loads((root / "apps/web/public/search/core.json").read_text(encoding="utf-8"))
     points = country_points(root / "apps/web/public/geo/countries-110m.geojson")
     things: list[Thing] = []
@@ -375,18 +407,44 @@ def load_things(root: Path = ROOT) -> list[Thing]:
         if seen_bases[base.lower()] > 1 or base.lower() in country_words:
             continue
         things.append(Thing(slug, "site", re.sub(r"\s*\(.*\)$", "", name), _words([base], case=True), lon, lat, SITE_NEEDS[kind], rank=3))
-    return things
+    out = ThingList(things)
+    if subjects_csv and subjects_csv.exists():
+        out.index = subjects_mod.build_index(subjects_mod.read_subjects(subjects_csv), things)
+    return out
+
+
+@dataclass
+class Hit:
+    thing: Thing
+    start: int
+    end: int
+    text: str        # the words in the headline that named it
+
+
+def find_hits(title: str, things: list[Thing]) -> list[Hit]:
+    """What a headline names, in the order it names them, with the words that named each one.
+    A name inside a longer name is not counted: "Anglo American" is the company, not America."""
+    hits: list[Hit] = []
+    for t in things:
+        if t.pattern is None or (t.needs is not None and not t.needs.search(title)):
+            continue
+        for m in t.pattern.finditer(title):
+            hits.append(Hit(t, m.start(), m.end(), m.group(0)))
+    index = getattr(things, "index", None)
+    if index is not None:
+        hits += [Hit(t, a, b, title[a:b]) for t, a, b in index.search(title)]
+    kept = [h for h in hits
+            if not any(o.thing.slug != h.thing.slug and o.start <= h.start and o.end >= h.end and (o.end - o.start) > (h.end - h.start)
+                       for o in hits)]
+    first: dict[str, Hit] = {}
+    for h in sorted(kept, key=lambda h: (h.start, -(h.end - h.start))):
+        first.setdefault(h.thing.slug, h)
+    return list(first.values())
 
 
 def find_things(title: str, things: list[Thing]) -> list[Thing]:
     """What a headline names, in the order it names them."""
-    found: dict[str, tuple[int, Thing]] = {}
-    for t in things:
-        m = t.pattern.search(title)
-        if m and (t.needs is None or t.needs.search(title)):
-            if t.slug not in found or m.start() < found[t.slug][0]:
-                found[t.slug] = (m.start(), t)
-    return [t for _, t in sorted(found.values(), key=lambda x: x[0])]
+    return [h.thing for h in find_hits(title, things)]
 
 
 # ---------------------------------------------------------------- articles -> events
@@ -439,6 +497,7 @@ class Event:
     place: Thing | None = None
     also: list[dict] = field(default_factory=list)   # the same story on other websites
     tone: float | None = None    # GDELT's average tone of the story: below 0 negative, above 0 positive
+    matched: dict[str, str] = field(default_factory=dict)   # slug -> the headline's words that named it
 
     @property
     def day(self) -> str:
@@ -464,10 +523,11 @@ def _tokens(t: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2}
 
 
-def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | None = None) -> tuple[list[Event], dict]:
+def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | None = None,
+              company_kinds: bool = True) -> tuple[list[Event], dict]:
     """GDELT articles -> events, plus counts of what was kept and why the rest were not."""
     counts = {"articles": len(articles), "not_english": 0, "no_event_words": 0, "nothing_on_our_map": 0,
-              "not_about_the_economy": 0, "same_story": 0, "events": 0}
+              "not_about_the_economy": 0, "not_about_a_company": 0, "same_story": 0, "events": 0}
     events: list[Event] = []
     seen_urls: set[str] = set()
     for a in sorted(articles, key=lambda a: a.get("seendate", "")):
@@ -486,9 +546,16 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
         if not kind:
             counts["no_event_words"] += 1
             continue
-        about = find_things(title, things)
+        hits = find_hits(title, things)
+        about = [h.thing for h in hits]
         if not about:
             counts["nothing_on_our_map"] += 1
+            continue
+        if kind in COMPANY_TYPES and not company_kinds:
+            counts["company_kinds_off"] = counts.get("company_kinds_off", 0) + 1
+            continue
+        if kind in COMPANY_TYPES and not any(t.kind == "company" or (t.kind == "site" and not t.slug.startswith("chokepoint-")) for t in about):
+            counts["not_about_a_company"] += 1
             continue
         if kind in ECONOMY_NEEDED and not any(t.kind != "country" for t in about) and not ECONOMY.search(title):
             counts["not_about_the_economy"] += 1
@@ -510,6 +577,7 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
             lat=place.lat if place else None,
             place=place,
             tone=a.get("tone"),
+            matched={h.thing.slug: h.text[:120] for h in hits},
         )
         twin = _same_story(ev, events)
         if twin:
@@ -587,7 +655,7 @@ def to_sql(events: list[Event], window_days: int, max_rows: int, run_end: str, c
         )
         for pos, t in enumerate(ev.about):
             lines.append(
-                f"insert into news_event_about (event_id, slug, kind, name, pos) values ({_q(ev.id)}, {_q(t.slug)}, {_q(t.kind)}, {_q(t.name)}, {pos}) on conflict do nothing;"
+                f"insert into news_event_about (event_id, slug, kind, name, pos, matched) values ({_q(ev.id)}, {_q(t.slug)}, {_q(t.kind)}, {_q(t.name)}, {pos}, {_q(ev.matched.get(t.slug))}) on conflict do nothing;"
             )
     lines += [
         f"delete from news_event where day < (current_date - {int(window_days)});",
