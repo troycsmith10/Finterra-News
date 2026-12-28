@@ -32,6 +32,7 @@ Standard library only.
 from __future__ import annotations
 
 import csv
+import collections
 import hashlib
 import json
 import re
@@ -534,8 +535,52 @@ def _tokens(t: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2}
 
 
+# Translated (Chinese-language) stories carry no English headline, so their kind comes from the
+# themes GDELT found in its own English translation. Only themes that name one kind clearly.
+THEME_KIND: list[tuple[str, str]] = [
+    ("SANCTIONS", "sanctions"),
+    ("ARMEDCONFLICT", "conflict"),
+    ("NATURAL_DISASTER", "disaster"),
+    ("MANMADE_DISASTER", "accident"),
+    ("STRIKE", "strike"),
+    ("PROTEST", "protest"),
+]
+TRANSLATED_NOTE = " (Chinese-language report)"
+
+
+def theme_kind(themes: list[str]) -> str | None:
+    for prefix, kind in THEME_KIND:
+        if any(t == prefix or t.startswith(prefix + "_") for t in themes):
+            return kind
+    return None
+
+
+def translated_survey(articles: list[dict], things: list[Thing], top: int = 25) -> dict:
+    """What the Chinese-language stream would add, for a person to check before it is switched on:
+    outlets, organisations, themes, and the stories whose organisations name something on our map."""
+    rows = [a for a in articles if (a.get("language") or "English") != "English" and a.get("orgs") is not None]
+    named = []
+    for a in rows:
+        hits = [h.thing for h in find_hits("; ".join(o.title() for o in a["orgs"]), things)]
+        on_map = [t.slug for t in hits if t.kind in ("company", "site", "good")]
+        if on_map:
+            named.append({"title": a.get("title"), "domain": a.get("domain"), "kind": theme_kind(a.get("themes") or []),
+                          "about": on_map[:6], "trusted": is_trusted(a.get("domain") or "")})
+    return {
+        "stories": len(rows),
+        "about_china": sum("CH" in (a.get("countries") or []) for a in rows),
+        "naming_something_on_our_map": len(named),
+        "with_a_kind": sum(1 for n in named if n["kind"]),
+        "from_trusted_outlets": sum(1 for n in named if n["trusted"]),
+        "outlets": collections.Counter(a.get("domain") for a in rows).most_common(top),
+        "organisations": collections.Counter(o for a in rows for o in a["orgs"]).most_common(top),
+        "themes": collections.Counter(t for a in rows for t in (a.get("themes") or [])).most_common(top),
+        "examples": named[-40:],
+    }
+
+
 def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | None = None,
-              company_kinds: bool = True) -> tuple[list[Event], dict]:
+              company_kinds: bool = True, translated: bool = False) -> tuple[list[Event], dict]:
     """GDELT articles -> events, plus counts of what was kept and why the rest were not."""
     counts = {"articles": len(articles), "not_english": 0, "no_event_words": 0, "nothing_on_our_map": 0,
               "not_about_the_economy": 0, "not_about_a_company": 0, "same_story": 0, "events": 0}
@@ -546,21 +591,37 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
         if not url.startswith(("http://", "https://")) or url in seen_urls:
             continue
         seen_urls.add(url)
-        if (a.get("language") or "English") != "English":
+        foreign = (a.get("language") or "English") != "English"
+        if foreign and not (translated and a.get("orgs") is not None):
             counts["not_english"] += 1
             continue
-        title = clean_title(a.get("title", ""))
-        if len(title) < 15:
-            counts["no_event_words"] += 1
-            continue
-        if INVESTMENT_TIPS.search(title):
-            counts["share_tips_left_out"] = counts.get("share_tips_left_out", 0) + 1
-            continue
-        kind = classify(title)
-        if not kind:
-            counts["no_event_words"] += 1
-            continue
-        hits = find_hits(title, things)
+        if foreign:
+            # Chinese-language story: kind from GDELT's themes, names from its organisations, and only
+            # when it names a company, site or good on our map (a country alone is not enough).
+            title = clean_title(a.get("title", ""))
+            kind = theme_kind(a.get("themes") or [])
+            if not title or not kind:
+                counts["translated_no_kind"] = counts.get("translated_no_kind", 0) + 1
+                continue
+            hits = [h for h in find_hits("; ".join(o.title() for o in a["orgs"]), things) if h.thing.kind != "country"]
+            if not hits:
+                counts["translated_nothing_on_our_map"] = counts.get("translated_nothing_on_our_map", 0) + 1
+                continue
+            title = title[:300] + TRANSLATED_NOTE
+            counts["translated_kept"] = counts.get("translated_kept", 0) + 1
+        else:
+            title = clean_title(a.get("title", ""))
+            if len(title) < 15:
+                counts["no_event_words"] += 1
+                continue
+            if INVESTMENT_TIPS.search(title):
+                counts["share_tips_left_out"] = counts.get("share_tips_left_out", 0) + 1
+                continue
+            kind = classify(title)
+            if not kind:
+                counts["no_event_words"] += 1
+                continue
+            hits = find_hits(title, things)
         about = [h.thing for h in hits]
         if not about:
             counts["nothing_on_our_map"] += 1

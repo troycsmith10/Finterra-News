@@ -28,6 +28,15 @@ shutdowns, policy changes and protests.
   regulators, and leadership changes, kept only when the headline names a company or site.
   Off until the repository variable `NEWS_COMPANY_KINDS` is `on` (switch it on with the
   website release that shows them).
+- **Chinese-language stories (China data gaps, 28 Dec 2026):** GDELT's translated files
+  (`*.translation.gkg.csv.zip`), Chinese only. GDELT publishes no translated headline, so the
+  kind comes from the themes it found in its English translation (sanctions, conflict,
+  disasters, accidents, strikes, protests only) and the names from its organisations; a story
+  must name a company, site or good on our map, and the headline shows in Chinese with
+  "(Chinese-language report)". The trusted-outlet rule still applies, so Chinese outlets only
+  count once Troy adds them to `trustedSources.json`. Repository variable `NEWS_TRANSLINGUAL`:
+  `survey` (default) reads them and reports outlets, organisations, themes and examples in the
+  run summary without loading any; `on` loads them; `off` skips the files.
 - **A page's own news:** `events_for_subject(kind, slug, ...)` (db/migrations/0127) gives a
   company's news together with the companies it owns (half or more) and its sites (a quarter
   or more), each story saying which it names. Facts only: headlines as written, no tone or
