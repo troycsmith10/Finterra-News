@@ -56,6 +56,8 @@ jobs:
       # Company news kinds (deals, results, projects, courts, leadership): set the repository variable
       # NEWS_COMPANY_KINDS to "on" once the website release that shows them is live. Off by default.
       NEWS_COMPANY_KINDS: ${{ inputs.company_kinds || vars.NEWS_COMPANY_KINDS }}
+      # Chinese-language stream (GDELT translated reports): survey (default: counts only, nothing added), on, off.
+      NEWS_TRANSLINGUAL: ${{ vars.NEWS_TRANSLINGUAL }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,6 +132,10 @@ jobs:
             echo '### News events'
             echo '```json'
             head -c 6000 "$WORK/summary.json"
+            echo '```'
+            echo '### Chinese-language stream (NEWS_TRANSLINGUAL: survey reports only, on loads)'
+            echo '```json'
+            python3 -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("chinese_language_stream"), indent=1, ensure_ascii=False)[:6000])' "$WORK/summary.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: 4. Add to the database (main only)

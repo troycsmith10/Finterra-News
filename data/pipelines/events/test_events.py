@@ -2,7 +2,9 @@
 The headlines below are made up for the tests; none of them is loaded anywhere."""
 
 import sys
+import re
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -143,6 +145,48 @@ class GkgFiles(unittest.TestCase):
         self.assertEqual([t.strftime("%H:%M") for t in times], ["11:15", "11:30", "11:45", "12:00"])
         self.assertEqual(len(fetch_gdelt.file_times(end - timedelta(days=5), end)), 96)   # capped at 24 hours
         self.assertTrue(fetch_gdelt.file_url(times[0]).endswith("/20261201111500.gkg.csv.zip"))
+
+    def test_translated_rows_keep_chinese_only(self):
+        cols = [""] * 27
+        cols[1] = "20261201123000"
+        cols[3] = "caixin.com"
+        cols[4] = "https://caixin.com/a"
+        cols[7] = "STRIKE;ECON_STOCKMARKET"
+        cols[9] = "1#China#CH#CH##35#105#CH;1#Chile#CI#CI##-30#-71#CI"
+        cols[13] = "byd;contemporary amperex technology"
+        cols[15] = "-2,1,3"
+        cols[25] = "srclc:zho;eng:GT-ZHO 1.0"
+        cols[26] = "<PAGE_TITLE>比亚迪工厂罢工</PAGE_TITLE>"
+        spanish = cols[:]
+        spanish[4] = "https://example.es/b"
+        spanish[25] = "srclc:spa;eng:GT-SPA 1.0"
+        rows = fetch_gdelt.parse_rows("\t".join(cols) + "\n" + "\t".join(spanish), translated=True)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["language"], "Chinese")
+        self.assertEqual(rows[0]["countries"], ["CH", "CI"])
+        self.assertEqual(rows[0]["orgs"], ["byd", "contemporary amperex technology"])
+        self.assertTrue(fetch_gdelt.file_url(datetime(2026, 12, 1, 11, 15), True).endswith("/20261201111500.translation.gkg.csv.zip"))
+
+    def test_translated_kind_from_themes(self):
+        self.assertEqual(events.theme_kind(["ECON_STOCKMARKET", "STRIKE"]), "strike")
+        self.assertEqual(events.theme_kind(["NATURAL_DISASTER_FLOODS"]), "disaster")
+        self.assertIsNone(events.theme_kind(["ECON_STOCKMARKET", "STRIKES_ELSEWHERE"]))
+
+    def test_translated_stories_need_the_switch_and_a_name_on_our_map(self):
+        byd = events.Thing("company-byd", "company", "BYD", re.compile(r"\bBYD\b", re.I))
+        china = events.Thing("CHN", "country", "China", re.compile(r"\bChina\b", re.I), rank=1)
+        a = {"title": "比亚迪工厂罢工", "url": "https://caixin.com/a", "seendate": "20261201T123000Z", "domain": "caixin.com",
+             "language": "Chinese", "orgs": ["byd"], "themes": ["STRIKE"], "countries": ["CH"]}
+        only_china = dict(a, url="https://caixin.com/b", orgs=["china"])
+        evs, counts = events.to_events([a, only_china], events.ThingList([byd, china]), trusted={"caixin.com"})
+        self.assertEqual((len(evs), counts["not_english"]), (0, 2))
+        evs, counts = events.to_events([a, only_china], events.ThingList([byd, china]), trusted={"caixin.com"}, translated=True)
+        self.assertEqual(len(evs), 1)
+        self.assertEqual(evs[0].type, "strike")
+        self.assertTrue(evs[0].title.endswith(events.TRANSLATED_NOTE))
+        self.assertEqual(counts["translated_nothing_on_our_map"], 1)
+        survey = events.translated_survey([a, only_china], events.ThingList([byd, china]))
+        self.assertEqual((survey["stories"], survey["naming_something_on_our_map"]), (2, 1))
 
 
 if __name__ == "__main__":
