@@ -438,7 +438,14 @@ def load_things(root: Path = ROOT, subjects_csv: Path | None = None) -> ThingLis
             things.append(Thing(slug, "good", name, _words(upper, case=True)))
 
     for c in json.loads((HERE / "companies.json").read_text(encoding="utf-8"))["companies"]:
-        things.append(Thing("org-" + c["gem_id"].lower(), "company", c["name"], _words(c["names"], case=True)))
+        # The page's own address where the company has one that isn't its Global Energy Monitor number
+        # ("Samsung" in a headline is co-e100002026623, whose full name no headline writes).
+        slug = c.get("slug") or "org-" + c["gem_id"].lower()
+        pattern = _words(c["names"], case=True)
+        if c.get("not_before"):   # "Samsung SDI" is another company
+            pattern = re.compile(pattern.pattern + r"(?!\s+(?:" + "|".join(re.escape(w) for w in c["not_before"]) + r")\b)", pattern.flags)
+        needs = re.compile(r"\b(?:" + c["needs"] + r")\b") if c.get("needs") else None
+        things.append(Thing(slug, "company", c["name"], pattern, needs=needs))
 
     seen_bases: dict[str, int] = {}
     sites = []
