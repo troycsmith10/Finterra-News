@@ -199,6 +199,59 @@ class GkgFiles(unittest.TestCase):
         self.assertEqual((survey["stories"], survey["naming_something_on_our_map"]), (2, 1))
 
 
+class BigStories(unittest.TestCase):
+    """29 Dec 2026: trusted outlets ran over 700 headlines on the US strikes on Cuba in two days; the job kept 8."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.things = events.load_things()
+
+    def run_on(self, rows, recent=None):
+        arts = [{"title": t, "url": f"https://{d}/{i}", "seendate": when, "domain": d, "language": "English", "tone": 0.0}
+                for i, (t, d, when) in enumerate(rows)]
+        kept, _ = events.to_events(arts, self.things, trusted={"a.com", "b.com", "c.com", "d.com", "e.com"}, recent=recent)
+        return kept
+
+    CUBA = [
+        ("Trump says US has launched 'precision strike' against Cuba", "a.com", "20261228T081500Z"),
+        ("U.S. launches military strike on Cuba", "b.com", "20261228T081500Z"),
+        ("US strikes Cuban military targets in long-threatened operation", "c.com", "20261228T083000Z"),
+        ("Havana wakes to US air strikes on Cuba", "d.com", "20261228T084500Z"),
+        ("World reacts to US military attack on Cuba", "e.com", "20261228T090000Z"),
+    ]
+
+    def test_a_big_story_is_kept_without_a_word_about_the_economy(self):
+        kept = self.run_on(self.CUBA)
+        self.assertTrue(kept)
+        self.assertTrue(all(e.type == "conflict" and "CUB" in {t.slug for t in e.about} for e in kept))
+        self.assertLessEqual(len(kept), 2 * events.BIG_PER_SLOT)
+
+    def test_one_outlet_alone_is_not_a_big_story(self):
+        self.assertEqual(self.run_on(self.CUBA[:1]), [])
+
+    def test_the_daily_limit_counts_what_the_database_holds(self):
+        held = [{"seen_at": f"2026-12-28T0{i % 8}:00:00Z", "type": "conflict", "slug": s, "title": f"Headline {i}"}
+                for i in range(events.BIG_PER_DAY) for s in ("CUB", "USA")]
+        self.assertEqual(self.run_on(self.CUBA, held), [])
+
+    def test_comment_and_crime_are_not_big_stories(self):
+        for t in ("How did the US strike Cuba?", "US attack: gunman shot in California temple", "Bank hit by US drone strike rumours"):
+            self.assertFalse(events.may_be_big("conflict", t), t)
+
+    def test_words_for_a_country(self):
+        for t, slug in (("Havana port hit", "CUB"), ("Cubans face fuel shortage", "CUB"), ("Syrian oil exports", "SYR"), ("Beirut blast", "LBN")):
+            self.assertIn(slug, {x.slug for x in events.find_things(t, self.things)}, t)
+        self.assertNotIn("POL", {x.slug for x in events.find_things("Workers polish steel", self.things)})
+
+    def test_armed_strikes_and_workers_strikes(self):
+        def kind(t):
+            return events.armed_strike(t, events.find_hits(t, self.things))
+        for t in ("Oil futures steady after US strike on Cuba", "US strikes Cuba", "Stocks slip after strikes on Cuba", "Trump's Cuba strikes unsettle markets"):
+            self.assertTrue(kind(t), t)
+        for t in ("Dock workers strike in Chile", "India strikes trade deal with Peru", "Rail unions strike across France", "Japan strikes Australia LNG deal"):
+            self.assertFalse(kind(t), t)
+
+
 if __name__ == "__main__":
     unittest.main()
 

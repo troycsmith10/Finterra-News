@@ -39,7 +39,7 @@ on:
         default: ""
   push:
     branches: [main]
-    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql", "db/migrations/0127_news_subjects.sql"]
+    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", "apps/web/src/lib/countryWords.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql", "db/migrations/0127_news_subjects.sql"]
 
 permissions:
   contents: read
@@ -71,6 +71,7 @@ jobs:
           sparse-checkout: |
             data/pipelines/events
             apps/web/src/lib/trustedSources.json
+            apps/web/src/lib/countryWords.json
             apps/web/public/search/core.json
             apps/web/public/geo/countries-110m.geojson
             db/migrations/0023_news_events.sql
@@ -141,6 +142,21 @@ jobs:
           else
             rm -f "$WORK/subjects.csv"; echo "::warning::Could not read companies and sites; tagging to the search list only this run"
           fi
+      - name: 3b. Read the last two days' country-only headlines (read-only)
+        if: steps.room.outputs.mode == 'add' && env.DATABASE_URL != ''
+        shell: bash
+        run: |
+          # For the big story rule (events.py): hourly runs share one daily limit per country and don't repeat a headline.
+          if psql "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -c "copy (
+              select to_char(e.seen_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as seen_at, e.event_type as type, a.slug, e.title
+              from public.news_event e join public.news_event_about a on a.event_id = e.id
+              where e.day >= current_date - 2
+                and not exists (select 1 from public.news_event_about x where x.event_id = e.id and x.kind <> 'country')
+            ) to stdout with csv header" > "$WORK/recent.csv"; then
+            echo "Country-only headlines already held: $(($(wc -l < "$WORK/recent.csv") - 1))"
+          else
+            rm -f "$WORK/recent.csv"; echo "::warning::Could not read the last two days; limits apply to this run alone"
+          fi
       - name: 3. Keep the events about things on our map
         if: steps.room.outputs.mode == 'add'
         run: |
@@ -151,15 +167,6 @@ jobs:
             head -c 6000 "$WORK/summary.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: TEMPORARY list the trusted outlets' headlines, to test the rules
-        if: github.ref != 'refs/heads/main'
-        run: |
-          cd data/pipelines/events && python3 - <<'PY'
-          import json, events
-          for a in json.load(open("/tmp/events/articles.json")):
-              if events.is_trusted(a["domain"]):
-                  print("HL\t" + "\t".join([a["seendate"], a["domain"], str(a["tone"]), a["url"][:300], " ".join(a["title"].split())[:300]]))
-          PY
       - name: 4. Add to the database (main only)
         if: github.ref == 'refs/heads/main' && env.DATABASE_URL != '' && steps.room.outputs.mode != 'skip'
         shell: bash

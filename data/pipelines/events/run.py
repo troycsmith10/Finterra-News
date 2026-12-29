@@ -27,6 +27,16 @@ import events  # noqa: E402
 import fetch_gdelt  # noqa: E402
 
 
+def recent_stories(path: Path) -> list[dict]:
+    """What the database already holds from the last two days (saved by the workflow), one row a country a story:
+    seen_at, type, slug, title. Only stories naming
+    nothing but countries (the ones the rule limits). Lets hourly runs share the big story rule's daily limit. No file: no limits carried over."""
+    if not path.exists():
+        return []
+    return [r for r in events.read_csv(path)
+            if r.get("seen_at") and r.get("slug") and not events.ECONOMY.search(r.get("title") or "")]
+
+
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("step", choices=["fetch", "build"])
@@ -66,7 +76,8 @@ def main() -> None:
     index_size = things.index.size if things.index is not None else 0
     print(f"Names to look for: {len(things)} patterns + {index_size} database names"
           + ("" if index_size else " (no subjects.csv: search list and companies.json only)"), flush=True)
-    evs, counts = events.to_events(articles, things, company_kinds=a.company_kinds == "on", translated=a.translingual == "on")
+    evs, counts = events.to_events(articles, things, company_kinds=a.company_kinds == "on", translated=a.translingual == "on",
+                                    recent=recent_stories(a.work / "recent.csv"))
     print(f"Chinese-language stories: {a.translingual}", flush=True)
     print(f"Company news kinds: {a.company_kinds}", flush=True)
     run_end = a.run_end or searches["to"]
@@ -85,7 +96,7 @@ def main() -> None:
         "chinese_language_stream": {"mode": a.translingual, **events.translated_survey(articles, things)},
         "files_with_problems": [f for f in searches["files"] if f.get("problem")],
         "examples": [{"type": e.type, "title": e.title, "domain": e.domain, "tone": e.tone, "sources": 1 + len(e.also),
-                      "about": [t.slug for t in e.about]} for e in evs[-60:]],
+                      "about": [t.slug for t in e.about], "big_story": e.bare} for e in evs[-60:]],
         # Every company and site tag with the words that made it, so a wrong tag is easy to spot and stop.
         "company_and_site_tags": [{"title": e.title, "type": e.type, "tags": {t.slug: e.matched.get(t.slug) for t in e.about if t.kind in ("company", "site")}}
                                   for e in evs if any(t.kind in ("company", "site") for t in e.about)][-300:],
@@ -93,7 +104,7 @@ def main() -> None:
     (a.work / "summary.json").write_text(json.dumps(summary, indent=1, ensure_ascii=False), encoding="utf-8")
     print(json.dumps({k: summary[k] for k in ("counts", "by_type", "on_the_map", "most_mentioned", "tagged_by_kind", "stories_naming_a_company")}))
     for e in summary["examples"]:
-        print(f"  [{e['type']}] {e['title']}  ({e['domain']}; {', '.join(e['about'])})")
+        print(f"  [{e['type']}{', big story' if e['big_story'] else ''}] {e['title']}  ({e['domain']}; {', '.join(e['about'])})")
     print("Company and site tags (the headline's words -> our page):")
     for e in summary["company_and_site_tags"]:
         print(f"  [{e['type']}] {e['title']}  <- " + "; ".join(f"{w!r} -> {s}" for s, w in e["tags"].items()))
