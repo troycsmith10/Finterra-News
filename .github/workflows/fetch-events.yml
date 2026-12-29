@@ -47,7 +47,7 @@ permissions:
   actions: write   # only to keep the schedule switched on (see the last step)
 
 concurrency:
-  group: fetch-events-${{ github.ref }}
+  group: fetch-events-${{ github.ref }}${{ github.ref != 'refs/heads/main' && github.run_id || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -151,15 +151,15 @@ jobs:
             head -c 6000 "$WORK/summary.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - name: TEMPORARY keep the headlines read, to test the rules
+      - name: TEMPORARY list the trusted outlets' headlines, to test the rules
         if: github.ref != 'refs/heads/main'
-        uses: actions/upload-artifact@v4
-        with:
-          name: headlines
-          path: |
-            /tmp/events/articles.json
-            /tmp/events/summary.json
-          retention-days: 1
+        run: |
+          cd data/pipelines/events && python3 - <<'PY'
+          import json, events
+          for a in json.load(open("/tmp/events/articles.json")):
+              if events.is_trusted(a["domain"]):
+                  print("HL\t" + "\t".join([a["seendate"], a["domain"], str(a["tone"]), a["url"][:300], " ".join(a["title"].split())[:300]]))
+          PY
       - name: 4. Add to the database (main only)
         if: github.ref == 'refs/heads/main' && env.DATABASE_URL != '' && steps.room.outputs.mode != 'skip'
         shell: bash
