@@ -35,6 +35,30 @@ class Classify(unittest.TestCase):
         for title, kind in cases.items():
             self.assertEqual(events.classify(title), kind, title)
 
+    def test_attacks_are_not_accidents(self):
+        cases = {
+            "Russian strikes kill 4 in Ukraine, cut Kyiv power ahead of truce": "conflict",
+            "Houthis and Yemen government trade blame after strike kills 17": "conflict",
+            "Iran says third tanker on fire after mine strike east of Hormuz": "conflict",
+            "Coal mine blast in India kills 8": "accident",
+            "No missile, no bomb: judge's report reconstructs port explosion": "accident",
+            "Lightning strike kills 3 at copper plant in Zambia": "accident",
+            "US port workers strike over pay": "strike",
+        }
+        for title, kind in cases.items():
+            self.assertEqual(events.classify(title), kind, title)
+
+    def test_where_it_happened(self):
+        slugs = lambda t: events.scene(t, [h.thing for h in events.find_hits(t, THINGS)], events.classify(t))  # noqa: E731
+        for title, slug in {
+            "Months of oil blockades preceded the US strikes on Cuba": "CUB",
+            "Russian strikes kill 4 in Ukraine, cut power": "UKR",
+            "Explosion at British copper mine in Chile": "CHL",
+        }.items():
+            got = slugs(title)
+            self.assertEqual(got.slug if got else None, slug, title)
+        self.assertIsNone(slugs("China bans exports of gallium to Japan"))
+
     def test_not_events(self):
         for title in ["Stocks close higher as oil prices fall", "BHP strikes deal with Chinese buyer"]:
             self.assertIsNone(events.classify(title), title)

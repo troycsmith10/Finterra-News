@@ -221,8 +221,32 @@ def struck_country(title: str, hits: list["Hit"]) -> Thing | None:
     return None
 
 
+# Words that say an armed attack caused it, whatever else the headline describes: "Russian strikes kill 4"
+# was filed as an accident on "kill 4" (test report 29 Dec 2026, L8). The site has the same rule in
+# apps/web/src/lib/newsScene.ts: change both together.
+ARMED = re.compile(
+    r"\b(russian?|russia's|ukrainian|ukraine's|houthis?|iranian|hezbollah|hamas) (\w+ ){0,2}strikes?\b(?! (over pay|for pay|action|ballot))"
+    r"|\b(us|u\.s\.|american|israeli?|nato|saudi) (\w+ ){0,2}strikes? (on|against|kill\w*|in)\b"
+    r"|(?<!lightning )\b(air|missile|drone|rocket|artillery|overnight) ?strikes?\b"
+    r"|(?<!lightning )(?<!lightening )\bstrikes? (kill|kills|killed)\b"
+    r"|\bdrones? .{0,40}\b(caused|hit|hits|struck|strikes?|attack\w*)\b"
+    r"|\bprojectiles?\b|\b(sea|naval) mines?\b"
+    r"|\b(tankers?|ships?|vessels?)\b.{0,60}\b(hit|hits|hitting|struck|striking) (a )?mines?\b"
+    r"|\b(tankers?|ships?|vessels?)\b.{0,40}\bmine strikes?\b|\bwar live\b",
+    re.I,
+)
+NOT_ARMED = re.compile(r"\b(no|not a|without a) (missile|drone|bomb|attack)\b|\bdenies role\b", re.I)
+
+
 def classify(title: str) -> str | None:
     """The kind of event a headline describes, or None."""
+    kind = _classify(title)
+    if kind in ("accident", "outage", "strike") and ARMED.search(title) and not NOT_ARMED.search(title):
+        return "conflict"
+    return kind
+
+
+def _classify(title: str) -> str | None:
     if ENFORCEMENT_SEIZURE.search(title):
         return "legal"
     if NOT_EVENTS.search(title):
@@ -515,6 +539,32 @@ def find_things(title: str, things: list[Thing]) -> list[Thing]:
     return [h.thing for h in find_hits(title, things)]
 
 
+# Where it happened leads over who did it: "US strikes on Cuba" is put at Cuba, "British copper mine in
+# Chile" at Chile (test report 29 Dec 2026, L8). The site has the same rule (newsScene.ts).
+HAPPENS = {"conflict", "accident", "disaster", "strike", "outage", "sanctions"}
+_AREA = r"(?:the )?(?:(?:north|south|east|west|southern|northern|eastern|western|central) )?$"
+_SCENE_LEAD = re.compile(r"\b(?:in|on|off|against|near|across|inside|attack|attacks|attacked|bombs|bombed|invades|invaded) " + _AREA, re.I)
+_SANCTION_LEAD = re.compile(r"\b(?:on|against|in) " + _AREA, re.I)
+
+
+def scene(title: str, about: list[Thing], kind: str | None) -> Thing | None:
+    """The country a headline says it happened in or was done to, when it names two or more. None when it does not say."""
+    countries = [t for t in about if t.kind == "country" and t.pattern is not None]
+    if len(countries) < 2 or kind not in HAPPENS:
+        return None
+    lead = _SANCTION_LEAD if kind == "sanctions" else _SCENE_LEAD
+    best: tuple[int, Thing] | None = None
+    for t in countries:
+        for m in t.pattern.finditer(title):
+            word = m.group(0)
+            # "on Russia's orders" and "in Russian hands" do not say where.
+            if re.match(r"['’\-]", title[m.end():]) or (word.lower() != t.name.lower() and re.search(r"(?:an|ian|ish|ese|i)$", word, re.I)):
+                continue
+            if lead.search(title[:m.start()]) and (best is None or m.start() < best[0]):
+                best = (m.start(), t)
+    return best[1] if best else None
+
+
 # ---------------------------------------------------------------- articles -> events
 
 
@@ -709,6 +759,8 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
         hit = struck_country(title, hits) if kind == "conflict" and (place is None or place.rank == 1) else None
         if hit is not None and hit.lon is not None:
             place = hit
+        elif place and place.kind == "country":
+            place = scene(title, about, kind) or place
         seen_at = _seen(a.get("seendate", ""))
         if not seen_at:
             continue
@@ -765,7 +817,7 @@ SOFT = re.compile(
     re.I,
 )
 # A held-back "conflict" must be armed force between or inside countries, not any "attack".
-ARMED = re.compile(
+WARFARE = re.compile(
     r"\b(air ?)?strikes?\b|\bmilitary\b|\bmissiles?\b|\bdrones?\b|\btroops\b|\bwar(planes?|ships?)?\b|\binva(sion|d\w+)\b|\bbomb(s|ed|ing|ings|er|ers|ards?|arded|ardment)?\b"
     r"|\bcoup\b|\bmartial law\b|\barmy\b|\bnav(y|al)\b|\bblockade[sd]?\b|\brockets?\b|\bshelling\b|\bUS attacks?\b|\bU\.S\. attacks?\b|\bRussian attacks?\b|\bIsraeli attacks?\b|\bclashes\b",
     re.I,
@@ -773,7 +825,7 @@ ARMED = re.compile(
 
 
 def may_be_big(kind: str, title: str) -> bool:
-    return kind in BIG_KINDS and not SOFT.search(title) and (kind != "conflict" or bool(ARMED.search(title)))
+    return kind in BIG_KINDS and not SOFT.search(title) and (kind != "conflict" or bool(WARFARE.search(title)))
 
 
 def _lands(ev: Event) -> list[str]:
