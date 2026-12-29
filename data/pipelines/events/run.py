@@ -39,6 +39,9 @@ def main() -> None:
     # Company news kinds (deals, results, projects, courts, leadership) go live with the site that can show them:
     # the repository variable NEWS_COMPANY_KINDS=on switches them on (off: those stories are counted, not kept).
     ap.add_argument("--company-kinds", choices=["on", "off"], default=os.environ.get("NEWS_COMPANY_KINDS") or "off")
+    # Chinese-language stories from GDELT's translated files (China data gaps, option D6). "survey" (the
+    # default) reads them and reports what they would add without loading any; "on" loads them.
+    ap.add_argument("--translingual", choices=["off", "survey", "on"], default=os.environ.get("NEWS_TRANSLINGUAL") or "survey")
     a = ap.parse_args()
     a.work.mkdir(parents=True, exist_ok=True)
 
@@ -48,7 +51,7 @@ def main() -> None:
         end = fetch_gdelt.parse_time(a.until, now)
         start = fetch_gdelt.parse_time(a.since, end - timedelta(hours=12)) - timedelta(minutes=15)   # a little overlap; repeats are skipped
         print(f"Reading GDELT's 15-minute news files from {start.isoformat()} to {end.isoformat()}", flush=True)
-        articles, report = fetch_gdelt.fetch_all(start, end)
+        articles, report = fetch_gdelt.fetch_all(start, end, translated=a.translingual != "off")
         (a.work / "articles.json").write_text(json.dumps(articles), encoding="utf-8")
         (a.work / "searches.json").write_text(json.dumps({"from": start.isoformat(), "to": end.isoformat(), "files": report}, indent=1), encoding="utf-8")
         failed = [r for r in report if r["problem"] and r["problem"] != "missing"]
@@ -63,7 +66,8 @@ def main() -> None:
     index_size = things.index.size if things.index is not None else 0
     print(f"Names to look for: {len(things)} patterns + {index_size} database names"
           + ("" if index_size else " (no subjects.csv: search list and companies.json only)"), flush=True)
-    evs, counts = events.to_events(articles, things, company_kinds=a.company_kinds == "on")
+    evs, counts = events.to_events(articles, things, company_kinds=a.company_kinds == "on", translated=a.translingual == "on")
+    print(f"Chinese-language stories: {a.translingual}", flush=True)
     print(f"Company news kinds: {a.company_kinds}", flush=True)
     run_end = a.run_end or searches["to"]
     (a.work / "load.sql").write_text(events.to_sql(evs, a.window_days, a.max_rows, run_end, counts), encoding="utf-8")
@@ -78,6 +82,7 @@ def main() -> None:
         "tagged_by_kind": collections.Counter(t.kind for e in evs for t in e.about).most_common(),
         "stories_naming_a_company": sum(any(t.kind == "company" for t in e.about) for e in evs),
         "files_read": len(searches["files"]),
+        "chinese_language_stream": {"mode": a.translingual, **events.translated_survey(articles, things)},
         "files_with_problems": [f for f in searches["files"] if f.get("problem")],
         "examples": [{"type": e.type, "title": e.title, "domain": e.domain, "tone": e.tone, "sources": 1 + len(e.also),
                       "about": [t.slug for t in e.about]} for e in evs[-60:]],
