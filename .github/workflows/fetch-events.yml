@@ -15,11 +15,14 @@ name: Fetch news events
 # The database password is a repository secret (Settings > Secrets and variables >
 # Actions > SUPABASE_DB_URL): GitHub hides it from logs and never gives it to forks.
 # Nothing is committed to the repository, so this never starts a new Vercel build.
-# Runs every 2 hours (at 11 minutes past); about 1 minute a run, free here (public repository). On the free database it keeps at most 2,000 events (about 2 MB). Secret: SUPABASE_DB_URL (already set).
+# Reads the news about once an hour. GitHub does not promise scheduled runs and drops many when it
+# is busy: with one start every 2 hours only about 4 of 12 a day ran (20 to 29 Dec 2026), leaving
+# gaps of 5 to 9 hours. So it now asks for a start every 20 minutes, and a start within 45 minutes
+# of the last read stops at once. About 1 minute a run, free here (public repository). On the free database it keeps at most 2,000 events (about 2 MB). Secret: SUPABASE_DB_URL (already set).
 
 on:
   schedule:
-    - cron: "11 */2 * * *"
+    - cron: "7,27,47 * * * *"
   workflow_dispatch:
     inputs:
       company_kinds:
@@ -77,6 +80,16 @@ jobs:
           limit="${DB_LIMIT_MB:-8000}"
           if [ "$limit" -ge 1000 ]; then window=90; rows=40000; else window=14; rows=2000; fi
           since=""; free=999; mode=add
+          # A spare start (see the note at the top): the news was read under 45 minutes ago, so stop here.
+          # Read-only. If the check itself fails, the run carries on as usual.
+          if [ -n "$DATABASE_URL" ] && [ "$GITHUB_EVENT_NAME" = "schedule" ]; then
+            age=$(psql "$DATABASE_URL" -Atc "select floor(extract(epoch from now() - updated_at) / 60)::int from public.news_meta where id = 1" 2>/dev/null || echo "")
+            if [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -lt 45 ]; then
+              echo "The news was read ${age} minutes ago: nothing to do."
+              echo "mode=skip" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
           if [ -n "$DATABASE_URL" ]; then
             if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
               # The tables are small and the file only adds, so it is safe to run every time.
@@ -133,7 +146,7 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: 4. Add to the database (main only)
-        if: github.ref == 'refs/heads/main' && env.DATABASE_URL != ''
+        if: github.ref == 'refs/heads/main' && env.DATABASE_URL != '' && steps.room.outputs.mode != 'skip'
         shell: bash
         run: |
           if [ "${{ steps.room.outputs.mode }}" = "tidy" ]; then
@@ -148,7 +161,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "News events job failed in:title" --json number -q '.[0].number' | grep -q . && exit 0
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "News events job failed" --body "The news events job (every 2 hours) failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . It will try again at the next run; nothing on the site breaks (the newest events just get older)."
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "News events job failed" --body "The news events job (about once an hour) failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID . It will try again at the next run; nothing on the site breaks (the newest events just get older)."
       - name: Keep the schedule switched on
         # GitHub pauses schedules in public projects after 60 days without changes;
         # switching the job on again from inside it resets that clock.
