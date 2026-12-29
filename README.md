@@ -1,6 +1,6 @@
 # FinTerra news job
 
-Every 2 hours this reads the GDELT Project's free world news files, keeps the
+About once an hour this reads the GDELT Project's free world news files, keeps the
 headlines about strikes, sanctions, export limits, disasters, outages, attacks,
 accidents, policy changes and protests that touch the places, goods and companies
 on FinTerra's map, and loads them into FinTerra's database. Rules only, no AI.
