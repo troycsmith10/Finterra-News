@@ -226,6 +226,12 @@ class BigStories(unittest.TestCase):
         self.assertTrue(all(e.type == "conflict" and "CUB" in {t.slug for t in e.about} for e in kept))
         self.assertLessEqual(len(kept), 2 * events.BIG_PER_SLOT)
 
+    def test_the_headline_is_the_trusted_outlets_own(self):
+        rows = [("US strike on Cuba halts Havana port shipping -Other Wire", "x.com", "20261228T081500Z"),
+                ("US strike on Cuba halts Havana port shipping", "a.com", "20261228T083000Z")]
+        kept = self.run_on(rows)
+        self.assertEqual([(e.title, e.domain) for e in kept], [(rows[1][0], "a.com")])
+
     def test_one_outlet_alone_is_not_a_big_story(self):
         self.assertEqual(self.run_on(self.CUBA[:1]), [])
 
@@ -237,6 +243,10 @@ class BigStories(unittest.TestCase):
     def test_comment_and_crime_are_not_big_stories(self):
         for t in ("How did the US strike Cuba?", "US attack: gunman shot in California temple", "Bank hit by US drone strike rumours"):
             self.assertFalse(events.may_be_big("conflict", t), t)
+
+    def test_the_story_sits_where_the_strike_landed(self):
+        kept = self.run_on([("US strikes on Cuba disrupt flights", "a.com", "20261228T081500Z"), ("Russia attacks Ukraine power grid", "b.com", "20261228T081500Z")])
+        self.assertEqual([e.place.slug for e in kept], ["CUB", "UKR"])
 
     def test_words_for_a_country(self):
         for t, slug in (("Havana port hit", "CUB"), ("Cubans face fuel shortage", "CUB"), ("Syrian oil exports", "SYR"), ("Beirut blast", "LBN")):

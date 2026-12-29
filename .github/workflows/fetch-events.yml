@@ -34,7 +34,7 @@ on:
         required: false
         default: ""
       until:
-        description: "Read up to this time instead of now, to test the rules on a past day (branches only)"
+        description: "Read up to this time instead of now, to read a past day again (the next run carries on from here)"
         required: false
         default: ""
   push:
@@ -128,7 +128,7 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: 2. Read GDELT's news files since the last run
         if: steps.room.outputs.mode == 'add'
-        run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ inputs.since || steps.room.outputs.since }}" ${{ github.ref != 'refs/heads/main' && inputs.until && format('--until "{0}"', inputs.until) || '' }}
+        run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ inputs.since || steps.room.outputs.since }}" ${{ inputs.until && format('--until "{0}"', inputs.until) || '' }}
       - name: 3a. Read the companies and sites a story can be tagged to (read-only)
         if: steps.room.outputs.mode == 'add' && env.DATABASE_URL != ''
         shell: bash

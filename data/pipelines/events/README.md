@@ -28,6 +28,15 @@ shutdowns, policy changes and protests.
   regulators, and leadership changes, kept only when the headline names a company or site.
   Off until the repository variable `NEWS_COMPANY_KINDS` is `on` (switch it on with the
   website release that shows them).
+- **Chinese-language stories (China data gaps, 28 Dec 2026):** GDELT's translated files
+  (`*.translation.gkg.csv.zip`), Chinese only. GDELT publishes no translated headline, so the
+  kind comes from the themes it found in its English translation (sanctions, conflict,
+  disasters, accidents, strikes, protests only) and the names from its organisations; a story
+  must name a company, site or good on our map, and the headline shows in Chinese with
+  "(Chinese-language report)". The trusted-outlet rule still applies, so Chinese outlets only
+  count once Troy adds them to `trustedSources.json`. Repository variable `NEWS_TRANSLINGUAL`:
+  `survey` (default) reads them and reports outlets, organisations, themes and examples in the
+  run summary without loading any; `on` loads them; `off` skips the files.
 - **A page's own news:** `events_for_subject(kind, slug, ...)` (db/migrations/0127) gives a
   company's news together with the companies it owns (half or more) and its sites (a quarter
   or more), each story saying which it names. Facts only: headlines as written, no tone or
@@ -60,3 +69,14 @@ to the repository, so it never starts a Vercel build.
 To add a company, add a line to `companies.json` (its Global Energy Monitor id
 and the names headlines use). To catch a new kind of headline, change the word
 lists in `events.py` and add a test.
+
+## The big story rule (29 Dec 2026)
+
+On 28 and 29 December trusted outlets ran 734 headlines on the US strikes on Cuba and the job kept 8, because most
+named no good, port or company. Now a conflict, disaster, outage, protest or strike in a country is also kept when at
+least 3 trusted outlets report it within 3 hours: the most widely run headlines, at most 2 a country every 3 hours and
+10 a day (`big_stories` in `events.py`). Comment, questions and crime are left out. The workflow saves the last two
+days' headlines (`recent.csv`) so hourly runs share those limits.
+
+Words for each country (Cuban, Havana, Beirut) are in `apps/web/src/lib/countryWords.json`, shared with the News
+page's search. To read a past day again, run the workflow with `since` and `until` (at most 24 hours).

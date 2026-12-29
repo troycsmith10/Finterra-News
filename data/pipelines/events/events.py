@@ -192,8 +192,9 @@ ENFORCEMENT_SEIZURE = re.compile(
 # countries the headline names, so it is checked where those are known (armed_strike), not in TYPES.
 _LABOUR = re.compile(r"\b(workers?|unions?|staff|employees|dockers|miners|drivers|pilots|teachers|nurses|doctors|crews?|labou?r|pay|wages?|walk-?outs?|industrial action|general strike)\b", re.I)
 _BARGAIN = re.compile(r"\bstrikes? (\w+ ){0,4}(deals?|accords?|pacts?|agreements?|bargains?|balance|partnerships?|tone|chord|gold)\b", re.I)
-_STRIKE_ON = re.compile(r"\b(strikes?|bomb(s|ed|ing)?|raids?) (on|against|in|inside|across|over) (the |a |an )?((north|south|east|west)(ern)? |central )?$", re.I)
-_STRIKES = re.compile(r"^(['\u2019]s)? (\w+ )?(strikes?|bombs|bombed|bombards|invades) (the )?$", re.I)
+_STRIKE_ON = re.compile(r"\b(strikes?|bomb(s|ed|ing)?|raids?|attacks?|invasion) (on|of|against|in|inside|across|over) (the |a |an )?((north|south|east|west)(ern)? |central )?$", re.I)
+_STRIKES = re.compile(r"^(['\u2019]s)? (\w+ )?(strikes?|bombs|bombed|bombards|invades|attacks|attacked) (the )?$", re.I)
+_FORCES = re.compile(r"\b(Trump|Putin|Netanyahu|military|Pentagon|missiles?|drones?|bombs?|U\.?S\.?|Israeli?|Russian?)\b")
 _STRIKE_AFTER = re.compile(r"^ (air ?)?strikes?\b", re.I)
 
 
@@ -201,16 +202,23 @@ def armed_strike(title: str, hits: list["Hit"]) -> bool:
     """The headline says a country was struck by armed force."""
     if _LABOUR.search(title) or _BARGAIN.search(title):
         return False
+    if struck_country(title, hits):
+        return True
+    # "Trump's Cuba strikes": a country, the word, and who used force elsewhere in the headline.
+    return any(h.thing.kind == "country" and _STRIKE_AFTER.match(title[h.end:]) for h in hits) and bool(_FORCES.search(title))
+
+
+def struck_country(title: str, hits: list["Hit"]) -> Thing | None:
+    """The country that was hit ("US strikes on Cuba" -> Cuba): the story belongs there on the map, not with the attacker."""
     lands = [h for h in hits if h.thing.kind == "country"]
     for h in lands:
         if _STRIKE_ON.search(title[:h.start]):
-            return True
-        # "US strikes Cuba", "Trump's Cuba strikes": a country, the word, and another country or a leader's name before.
-        if _STRIKE_AFTER.match(title[h.end:]) and re.search(r"\b(Trump|Putin|Netanyahu|military|Pentagon|missiles?|drones?|bombs?|U\.?S\.?|Israeli?|Russian?)\b", title):
-            return True
-        if any(o is not h and _STRIKES.match(title[h.end:o.start]) for o in lands if o.start > h.end):
-            return True
-    return False
+            return h.thing
+    for h in lands:
+        for o in lands:
+            if o.start > h.end and _STRIKES.match(title[h.end:o.start]):
+                return o.thing
+    return None
 
 
 def classify(title: str) -> str | None:
@@ -698,6 +706,9 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
                 continue
             bare = True   # held back: kept only if it turns out to be a big story
         place = max((t for t in about if t.rank and t.lon is not None), key=lambda t: t.rank, default=None)
+        hit = struck_country(title, hits) if kind == "conflict" and (place is None or place.rank == 1) else None
+        if hit is not None and hit.lon is not None:
+            place = hit
         seen_at = _seen(a.get("seendate", ""))
         if not seen_at:
             continue
@@ -814,7 +825,9 @@ def _add_source(twin: Event, ev: Event, trusted: set[str] | None) -> None:
         return
     if is_trusted(ev.domain, trusted) and not is_trusted(twin.domain, trusted):
         twin.also.insert(0, {"domain": twin.domain, "url": twin.url})
-        twin.domain, twin.url = ev.domain, ev.url
+        # The trusted website's own headline and what it names come with it, never the first website's wording.
+        twin.domain, twin.url, twin.title, twin.about, twin.matched = ev.domain, ev.url, ev.title, ev.about, ev.matched
+        twin.place, twin.lon, twin.lat, twin.tone, twin.bare = ev.place, ev.lon, ev.lat, ev.tone, ev.bare
     elif len(twin.also) < 8:
         twin.also.append({"domain": ev.domain, "url": ev.url})
     elif is_trusted(ev.domain, trusted):
