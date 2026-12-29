@@ -365,3 +365,28 @@ def test_home_page_test_29_dec():
     assert e.classify("Authorities seize fuel tanker carrying illegal diesel") == "legal"
     assert e.classify("Houthis seize cargo ship in Red Sea") == "conflict"
     assert e.classify("Iran seizes tanker in Strait of Hormuz") == "conflict"
+
+
+def test_companies_named_by_their_everyday_name():
+    """A company whose page carries its registered name is still found by the name headlines use (deep dive test, 29 Dec)."""
+    def slugs(t):
+        return [h.thing.slug for h in events.find_hits(t, THINGS)]
+
+    assert "co-e100002026623" in slugs("Samsung, SK Hynix face US export license deadline for China fabs")
+    assert "co-e100002026623" not in slugs("Samsung SDI to cut battery output in Hungary")
+    assert "org-e100000000015" in slugs("BHP halts copper output at Escondida after strike vote")
+    assert "org-e100001000400" in slugs("Glencore shuts zinc smelter in Germany")
+    assert "co-cik-320193" in slugs("Apple faces new tariff on iPhones made in India")
+    assert "co-cik-320193" not in slugs("Apple exports from New Zealand hit by port strike")
+
+
+def test_company_list_is_sound():
+    """Each line of companies.json has one page and at least one name, and no name points at two pages."""
+    import json
+    rows = json.loads((events.HERE / "companies.json").read_text(encoding="utf-8"))["companies"]
+    seen = {}
+    for c in rows:
+        slug = c.get("slug") or "org-" + c["gem_id"].lower()
+        assert c["names"], c["name"]
+        for n in c["names"]:
+            assert seen.setdefault(n, slug) == slug, n

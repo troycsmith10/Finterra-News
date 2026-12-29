@@ -1,5 +1,5 @@
 {
-  "_about": "Companies the events feed looks for in news headlines. gem_id is the Global Energy Monitor id behind the company page (/company/org-<gem_id lowercased>). 'names' are matched as whole words, with capitals exactly as written, so 'Shell' does not match 'shell'. Add a company by adding a line; keep names that are unlikely to mean something else.",
+  "_about": "Companies the events feed looks for in news headlines. gem_id is the Global Energy Monitor id behind the company page (/company/org-<gem_id lowercased>). 'names' are matched as whole words, with capitals exactly as written, so 'Shell' does not match 'shell'. A line can give 'slug' (the page's own address) in place of gem_id, 'not_before' (words that make it another company, 'Samsung SDI') and 'needs' (a word the headline must also hold). Add a company by adding a line; keep names that are unlikely to mean something else.",
   "companies": [
     {"gem_id": "E100000000015", "name": "BHP", "names": ["BHP"]},
     {"gem_id": "E100000001119", "name": "Rio Tinto", "names": ["Rio Tinto"]},
@@ -79,6 +79,19 @@
     {"gem_id": "E100000000774", "name": "Yara International", "names": ["Yara"]},
     {"gem_id": "E100002018183", "name": "Nutrien", "names": ["Nutrien"]},
     {"gem_id": "E100000000650", "name": "Mitsubishi", "names": ["Mitsubishi Corp", "Mitsubishi Corporation"]},
-    {"gem_id": "E100000000649", "name": "Marubeni", "names": ["Marubeni"]}
+    {"gem_id": "E100000000649", "name": "Marubeni", "names": ["Marubeni"]},
+    {"slug": "co-e100002026623", "name": "Samsung Electronics", "names": ["Samsung"], "not_before": ["SDI", "Biologics", "Heavy", "Engineering", "C&T", "Life", "Fire", "SDS", "Electro", "Display", "Securities"]},
+    {"slug": "org-e100000000459", "name": "Volkswagen", "names": ["Volkswagen", "VW"]},
+    {"slug": "org-e100000001137", "name": "Alphabet", "names": ["Google"]},
+    {"slug": "org-e100002024156", "name": "Meta Platforms", "names": ["Meta Platforms"]},
+    {"slug": "org-e100000001534", "name": "JPMorgan Chase", "names": ["JPMorgan", "JP Morgan", "J.P. Morgan"]},
+    {"slug": "co-cik-51143", "name": "IBM", "names": ["IBM"]},
+    {"slug": "co-e100001016208", "name": "Toyota Motor", "names": ["Toyota"], "not_before": ["Tsusho", "Industries", "Boshoku"]},
+    {"slug": "co-deu-bayerische-motoren-werke-ag", "name": "BMW", "names": ["BMW"]},
+    {"slug": "org-e100000192489", "name": "Maersk", "names": ["Maersk"]},
+    {"slug": "co-contemporary-amperex-technology-co-limited", "name": "CATL", "names": ["CATL"]},
+    {"slug": "org-auto-byd", "name": "BYD", "names": ["BYD"], "not_before": ["Electronic"]},
+    {"slug": "co-lei-724500y6duvhqd6oxn27", "name": "ASML", "names": ["ASML"]},
+    {"slug": "co-cik-320193", "name": "Apple", "names": ["Apple"], "needs": "iPhones?|iPads?|MacBooks?|App Store|Tim Cook|tech|chips?|Foxconn|Big Tech|Google|Samsung|Microsoft"}
   ]
 }
