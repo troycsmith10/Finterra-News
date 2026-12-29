@@ -20,6 +20,10 @@ How a headline becomes an event (all rules, no AI, no guessing):
      "port" or "field", so "Escondida" alone is not enough);
   3. a protest, policy change or attack must also be about the economy:
      a good, company or site, or a word like "mine", "oil" or "exports";
+     Exception, the big story rule (29 Dec 2026, when "US launches strikes on Cuba" was left out because
+     it names no good and no port): a conflict, disaster, outage, protest or strike in a country is kept
+     without such a word when at least BIG_OUTLETS trusted outlets report on it within BIG_HOURS;
+     only the most widely run headlines, with a limit per country (see big_stories);
   4. the same story from several websites becomes one event, with the
      number of websites that ran it.
 Where it goes on the map is the most precise place the headline names (a
@@ -32,6 +36,7 @@ Standard library only.
 from __future__ import annotations
 
 import csv
+import collections
 import hashlib
 import json
 import re
@@ -61,8 +66,10 @@ TYPES: list[tuple[str, str, str]] = [
      r"|\bban(s|ned|ning)?\b[^.]{0,30}\b(exports?|imports?|shipments?)\b|\b(exports?|imports?)\b[^.]{0,20}\bbans?\b|\btariffs?\b|\banti-?dumping\b"
      r"|\b(halt|halts|halted|suspend|suspends|suspended|stop|stops|stopped) (\w+ )?(exports?|imports?|shipments?)\b"),
     ("conflict", "Conflict or attack",
+     r"\b(military|missile|precision|naval|retaliatory|pre-?emptive|cross-?border|overnight|deadly) (air ?)?strikes?\b|\bmilitary (action|operations?|intervention|offensive|assault|aggression)\b"
+     r"|\binvasion of\b|\binvad(es|ed|ing)\b|\bdeclares? war\b|\bact of war\b|\bcoup\b(?! (for|de))|\bmartial law\b|"
      r"\bair ?strikes?\b|\bdrone (attacks?|strikes?)\b|\bmissile (attacks?|strikes?|barrages?|hits?)\b|\bmissiles? (fired|launched|struck|hit)\b"
-     r"|\b(fires|fired|launches|launched) missiles?\b|\battack(s|ed|ing)?\b|\bshelling\b|\bbomb(ing|ings|ed)\b|\b(car|bomb|roadside) (bombs?|blasts?)\b|\bbombs? (hit|hits|struck|explode[sd]?|attack)\b"
+     r"|\b(fires|fired|launches|launched) missiles?\b|(?<!cyber )(?<!cyber-)(?<!ransomware )\battack(s|ed|ing)?\b|\bshelling\b|\bbomb(ing|ings|ed)\b|\b(car|bomb|roadside) (bombs?|blasts?)\b|\bbombs? (hit|hits|struck|explode[sd]?|attack)\b"
      r"|\bseiz(e|es|ed|ing|ure)\b[^.]{0,40}\b(tankers?|ships?|vessels?|cargo|oil|gas|mines?|plants?|assets?|ports?|refiner(y|ies)|fields?)\b"
      r"|\b(tankers?|ships?|vessels?|cargo)\b[^.]{0,30}\bseiz(ed|ure)\b|\bblockade[sd]?\b|\bhijack(s|ed|ing)?\b|\bpira(cy|tes?)\b|\bclashes\b|\bmilitants?\b|\bsabotage[sd]?\b"),
     ("strike", "Strike",
@@ -84,7 +91,11 @@ TYPES: list[tuple[str, str, str]] = [
      r"|\b(halt|halts|halted|suspend|suspends|suspended|stop|stops|stopped|cut|cuts|curtail|curtails|curtailed|idle|idles|idled)\b[^.]{0,30}\b(production|output|operations|mining|flows?|supply|supplies|shipments)\b"
      r"|\b(supply|production|shipping|output|port|rail|power|energy|gas|oil|fuel|trade)( \w+)? disruptions?\b"
      r"|\bdisrupt(s|ed|ing)? (\w+ )?(supply|supplies|shipping|production|output|flows?|exports?|imports?|operations|deliveries)\b"
-     r"|\b(supply|supplies|shipping|production|output|flows?|exports?|operations|deliveries) (\w+ )?disrupted\b|\boffline\b"),
+     r"|\b(supply|supplies|shipping|production|output|flows?|exports?|operations|deliveries) (\w+ )?disrupted\b|\boffline\b"
+     r"|\bairspace (closed|closure|closes|shut)\b|\b(clos(es|ed|ing)|shuts?) (its |the |their )?airspace\b|\b(bars?|barred|ban(s|ned)?) [^.]{0,40}\bairspace\b"
+     r"|\b(suspend(s|ed)?|cancel(s|led|ed)?|halt(s|ed)?) (all )?(\w+ )?flights\b|\bflights (suspended|cancelled|canceled|grounded|halted)\b"
+     # Cyber attacks take systems down; they are not armed conflict (site review 28 Dec: Vodafone).
+     r"|\bcyber[- ]?attacks?\b|\bransomware\b|\bhack(s|ed|ers?)\b|\bdata breach(es)?\b"),
     ("policy", "Policy change",
      r"\bnationali[sz](e|es|ed|ing|ation)\b|\broyalt(y|ies)\b|\bwindfall tax\b|\bmining (code|law|tax)\b|\bexpropriat(e|es|ed|ion)\b"
      r"|\b(licen[cs]es?|permits?|concessions?) (revoked|suspended|cancell?ed|withdrawn)\b|\b(revoke|revokes|revoked|suspend|suspends|suspended|cancel|cancels|cancell?ed)\b[^.]{0,20}\b(licen[cs]es?|permits?|concessions?)\b"
@@ -124,7 +135,20 @@ NOT_EVENTS = re.compile(
     r"|\bcloses? (higher|lower|up|down|flat|at)\b|\bclosing (bell|price)\b|\bstocks?\b.{0,20}\bclose\b"
     r"|\bheart attack\b|\bpanic attack\b|\bfire(s|d)? (up|back)\b|\bceasefire\b|\bfirework|\bfiring\b"
     r"|\bflood of\b|\bquake-?proof\b|\bboxing\b|\bfootball\b|\bsoccer\b|\bcricket\b|\bmatch\b|\bmovie\b|\bfilm\b|\balbum\b"
-    r"|\bopinion:|\bquiz\b|\bhoroscope\b|\bto flood\b|\bflood(s|ed|ing)? (\w+ ){0,3}with\b",
+    r"|\bopinion:|\bquiz\b|\bhoroscope\b|\bto flood\b|\bflood(s|ed|ing)? (\w+ ){0,3}with\b"
+    # Site review 28 Dec: market reports ("oil snaps rally"), election words ("landslide victory",
+    # "opposition blasts the government") read as conflict or accidents.
+    r"|\bsnaps? (\w+ ){0,3}(rally|streak|run|gains|losses)\b|\bruling (party|coalition|bloc|junta)\b|\blandslide (win|victory|majority)\b|\bwins? (\w+ ){0,2}landslide\b"
+    r"|\bblast(s|ed)?\b(?=[^.]{0,40}\b(election|vote|government|opposition|minister|president|party|critics|rivals?|parliament)\b)"
+    # Desktop review 28 Dec: a customer data breach is not a shutdown or supply cut.
+    r"|\bdata (breach|leak)\b|\bhack(ed|ers)? (\w+ ){0,3}(customer|user|personal) (data|records|details)\b"
+    # Home page test 29 Dec: a bank's online banking, an app or a website going down for its customers is not a
+    # supply story (a Standard Chartered online banking outage ranked fifth). Kept in step with
+    # SERVICE_OUTAGE in apps/web/src/lib/newsDesk.ts, which covers the stories already stored.
+    r"|\b(online|mobile|internet|digital|net) banking\b[^.]{0,40}\b(outages?|down|crash(es|ed)?|glitch(es)?|offline|disruptions?)\b"
+    r"|\b(outages?|glitch(es)?|crash(es|ed)?|disruptions?)\b[^.]{0,40}\b(online|mobile|internet|digital|net) banking\b|\bbanking (app |apps |services? |platform |system )?outages?\b"
+    r"|\b(apps?|websites?|web ?sites?|log-?ins?|atms?|cash machines?|card payments?|payment (systems?|apps?|services?)|trading platforms?)\b[^.]{0,40}\b(outages?|down|crash(es|ed)?|glitch(es)?|offline)\b"
+    r"|\b(outages?|glitch(es)?|crash(es|ed)?)\b[^.]{0,40}\b(apps?|websites?|web ?sites?|online services?|log-?ins?|atms?|card payments?)\b",
     re.I,
 )
 
@@ -142,14 +166,89 @@ INVESTMENT_TIPS = re.compile(
 ECONOMY = re.compile(
     r"\b(mines?|mining|miners?|oil|gas|lng|crude|refiner(y|ies)|pipelines?|ports?|shipping|ships?|tankers?|vessels?|cargo"
     r"|exports?|imports?|trade|production|output|supply|supplies|plants?|factor(y|ies)|smelters?|steel|power|grid|electricity"
-    r"|energy|fuel|commodit(y|ies)|harvest|crops?|grain|fertili[sz]ers?|railways?|rail|freight|supply chains?)\b",
+    r"|energy|fuel|airlines?|airspace|flights?|airports?|stocks|stock markets?|commodit(y|ies)|harvest|crops?|grain|fertili[sz]ers?|railways?|rail|freight|supply chains?)\b",
     re.I,
 )
 ECONOMY_NEEDED = {"protest", "policy", "conflict", "accident", "outage", "strike", "disaster"}
 
 
+# Police, customs or coastguard seizing smuggled goods is law enforcement, not an attack
+# (site review 28 Dec: "diesel seizure" filed as conflict).
+# Home page test 29 Dec: a diesel seizure still read "Conflict or attack": headlines that give the amount
+# seized ("70,000 litres of diesel seized") or name authorities, officers, a raid or arrests count too.
+# Kept in step with ENFORCEMENT_SEIZURE in apps/web/src/lib/newsDesk.ts (which relabels stored stories).
+_ENFORCERS = r"smuggl\w*|contraband|customs|police|coast ?guard|illegal|illicit|traffick\w*|authorities|officers|raids?|arrest(s|ed)?|crackdown"
+_AMOUNT = r"[\d][\d,.]*\s*(million |thousand )?(litres?|liters?|gallons?|kg|kilos?|kilograms?"
+ENFORCEMENT_SEIZURE = re.compile(
+    rf"\bseiz(e|es|ed|ing|ures?)\b(?=.*\b({_ENFORCERS})\b)"
+    rf"|\b({_ENFORCERS})\b(?=.*\bseiz(e|es|ed|ing|ures?)\b)"
+    rf"|\b{_AMOUNT}|tonnes?|tons?) of [^.]{{0,30}}\bseiz(ed|ure)\b"
+    rf"|\bseiz(e|es|ed|ing|ures?)\b[^.]{{0,30}}\b{_AMOUNT}) of\b",
+    re.I,
+)
+
+
+# "Strikes on Cuba", "US strikes Iran", "strike against Yemen": armed force, not a workers' strike. Needs the
+# countries the headline names, so it is checked where those are known (armed_strike), not in TYPES.
+_LABOUR = re.compile(r"\b(workers?|unions?|staff|employees|dockers|miners|drivers|pilots|teachers|nurses|doctors|crews?|labou?r|pay|wages?|walk-?outs?|industrial action|general strike)\b", re.I)
+_BARGAIN = re.compile(r"\bstrikes? (\w+ ){0,4}(deals?|accords?|pacts?|agreements?|bargains?|balance|partnerships?|tone|chord|gold)\b", re.I)
+_STRIKE_ON = re.compile(r"\b(strikes?|bomb(s|ed|ing)?|raids?|attacks?|invasion) (on|of|against|in|inside|across|over) (the |a |an )?((north|south|east|west)(ern)? |central )?$", re.I)
+_STRIKES = re.compile(r"^(['\u2019]s)? (\w+ )?(strikes?|bombs|bombed|bombards|invades|attacks|attacked) (the )?$", re.I)
+_FORCES = re.compile(r"\b(Trump|Putin|Netanyahu|military|Pentagon|missiles?|drones?|bombs?|U\.?S\.?|Israeli?|Russian?)\b")
+_STRIKE_AFTER = re.compile(r"^ (air ?)?strikes?\b", re.I)
+
+
+def armed_strike(title: str, hits: list["Hit"]) -> bool:
+    """The headline says a country was struck by armed force."""
+    if _LABOUR.search(title) or _BARGAIN.search(title):
+        return False
+    if struck_country(title, hits):
+        return True
+    # "Trump's Cuba strikes": a country, the word, and who used force elsewhere in the headline.
+    return any(h.thing.kind == "country" and _STRIKE_AFTER.match(title[h.end:]) for h in hits) and bool(_FORCES.search(title))
+
+
+def struck_country(title: str, hits: list["Hit"]) -> Thing | None:
+    """The country that was hit ("US strikes on Cuba" -> Cuba): the story belongs there on the map, not with the attacker."""
+    lands = [h for h in hits if h.thing.kind == "country"]
+    for h in lands:
+        if _STRIKE_ON.search(title[:h.start]):
+            return h.thing
+    for h in lands:
+        for o in lands:
+            if o.start > h.end and _STRIKES.match(title[h.end:o.start]):
+                return o.thing
+    return None
+
+
+# Words that say an armed attack caused it, whatever else the headline describes: "Russian strikes kill 4"
+# was filed as an accident on "kill 4" (test report 29 Dec 2026, L8). The site has the same rule in
+# apps/web/src/lib/newsScene.ts: change both together.
+ARMED = re.compile(
+    r"\b(russian?|russia's|ukrainian|ukraine's|houthis?|iranian|hezbollah|hamas) (\w+ ){0,2}strikes?\b(?! (over pay|for pay|action|ballot))"
+    r"|\b(us|u\.s\.|american|israeli?|nato|saudi) (\w+ ){0,2}strikes? (on|against|kill\w*|in)\b"
+    r"|(?<!lightning )\b(air|missile|drone|rocket|artillery|overnight) ?strikes?\b"
+    r"|(?<!lightning )(?<!lightening )\bstrikes? (kill|kills|killed)\b"
+    r"|\bdrones? .{0,40}\b(caused|hit|hits|struck|strikes?|attack\w*)\b"
+    r"|\bprojectiles?\b|\b(sea|naval) mines?\b"
+    r"|\b(tankers?|ships?|vessels?)\b.{0,60}\b(hit|hits|hitting|struck|striking) (a )?mines?\b"
+    r"|\b(tankers?|ships?|vessels?)\b.{0,40}\bmine strikes?\b|\bwar live\b",
+    re.I,
+)
+NOT_ARMED = re.compile(r"\b(no|not a|without a) (missile|drone|bomb|attack)\b|\bdenies role\b", re.I)
+
+
 def classify(title: str) -> str | None:
     """The kind of event a headline describes, or None."""
+    kind = _classify(title)
+    if kind in ("accident", "outage", "strike") and ARMED.search(title) and not NOT_ARMED.search(title):
+        return "conflict"
+    return kind
+
+
+def _classify(title: str) -> str | None:
+    if ENFORCEMENT_SEIZURE.search(title):
+        return "legal"
     if NOT_EVENTS.search(title):
         # Strip the misleading phrase and look again: "Miners on strike as gold strikes deal" still counts.
         title = NOT_EVENTS.sub(" ", title)
@@ -181,75 +280,15 @@ def _words(names: list[str], case: bool) -> re.Pattern:
 
 # Extra names for countries; names in capitals (US, UK, DRC) are matched with
 # capitals exactly as written, so "us" is not the United States.
-COUNTRY_ALIASES: dict[str, list[str]] = {
-    "USA": ["United States", "U.S.", "US", "USA", "America's", "American", "Texas", "Louisiana", "Alaska", "North Dakota", "Oklahoma",
-            "New Mexico", "Wyoming", "Pennsylvania", "West Virginia", "California", "Gulf of Mexico", "Gulf of America", "Permian Basin"],
-    "GBR": ["Britain", "UK", "U.K.", "British", "England", "Scotland", "Wales"],
-    "COD": ["DR Congo", "DRC", "Democratic Republic of Congo", "Democratic Republic of the Congo", "Congolese", "Kinshasa"],
-    "COG": ["Republic of Congo", "Congo-Brazzaville"],
-    "RUS": ["Russian", "Moscow", "Kremlin"],
-    "CHN": ["Chinese", "Beijing"],
-    "UKR": ["Ukrainian", "Kyiv", "Kiev"],
-    "IRN": ["Iranian", "Tehran"],
-    "IND": ["Indian", "New Delhi"],
-    "AUS": ["Australian", "Western Australia", "Queensland", "Pilbara"],
-    "CAN": ["Canadian", "Alberta", "Ontario", "Quebec", "British Columbia"],
-    "BRA": ["Brazilian"],
-    "CHL": ["Chilean"],
-    "PER": ["Peruvian"],
-    "MEX": ["Mexican"],
-    "ARG": ["Argentine", "Argentinian"],
-    "BOL": ["Bolivian"],
-    "COL": ["Colombian"],
-    "VEN": ["Venezuelan", "Caracas"],
-    "IDN": ["Indonesian"],
-    "MYS": ["Malaysian"],
-    "PHL": ["Philippine", "Filipino"],
-    "VNM": ["Vietnamese"],
-    "THA": ["Thai"],
-    "JPN": ["Japanese", "Tokyo"],
-    "KOR": ["South Korean", "Seoul"],
-    "PRK": ["North Korean", "Pyongyang"],
-    "TWN": ["Taiwanese", "Taipei"],
-    "SAU": ["Saudi", "Riyadh"],
-    "ARE": ["UAE", "Emirati", "Abu Dhabi", "Dubai"],
-    "QAT": ["Qatari"],
-    "KWT": ["Kuwaiti"],
-    "IRQ": ["Iraqi", "Baghdad", "Kurdistan"],
-    "ISR": ["Israeli"],
-    "YEM": ["Yemeni", "Houthi", "Houthis"],
-    "EGY": ["Egyptian", "Cairo"],
-    "LBY": ["Libyan"],
-    "DZA": ["Algerian"],
-    "NGA": ["Nigerian"],
-    "GHA": ["Ghanaian"],
-    "ZAF": ["South African"],
-    "ZMB": ["Zambian"],
-    "ZWE": ["Zimbabwean"],
-    "GIN": ["Guinean"],
-    "MLI": ["Malian"],
-    "NER": ["Nigerien"],
-    "KAZ": ["Kazakh", "Kazakhstani"],
-    "MNG": ["Mongolian"],
-    "TUR": ["Turkish", "Turkiye", "Türkiye", "Ankara", "Turkey's"],
-    "DEU": ["German", "Berlin"],
-    "FRA": ["French", "Paris"],
-    "NLD": ["Dutch", "Netherlands"],
-    "NOR": ["Norwegian"],
-    "POL": ["Polish"],
-    "ESP": ["Spanish"],
-    "ITA": ["Italian"],
-    "PAK": ["Pakistani"],
-    "BGD": ["Bangladeshi"],
-    "PAN": ["Panamanian"],
-    "CIV": ["Ivory Coast", "Côte d'Ivoire", "Cote d'Ivoire", "Ivorian"],
-    "CZE": ["Czech Republic"],
-    "BIH": ["Bosnia"],
-    "CAF": ["Central African Republic"],
-    "SSD": ["South Sudan"],
-}
+# The list is shared with the News page's search: apps/web/src/lib/countryWords.json.
+_WORDS_FILE = ROOT / "apps" / "web" / "src" / "lib" / "countryWords.json"
+COUNTRY_ALIASES: dict[str, list[str]] = json.loads(_WORDS_FILE.read_text(encoding="utf-8"))["countries"]
 # Country names that are also common words or people's names: matched with capitals only.
-COUNTRY_CASE = {"Chad", "Jordan", "Georgia", "Niger", "Guinea", "Turkey", "Togo", "Mali", "Oman", "Peru", "Cuba"}
+COUNTRY_CASE = {"Chad", "Jordan", "Georgia", "Niger", "Guinea", "Turkey", "Togo", "Mali", "Oman", "Peru", "Cuba",
+                # People and places that are also everyday words in lower case.
+                "Polish", "Male", "Sofia", "Rome", "Riga", "Tunis", "Juba", "Lagos", "Trinidad"}
+# Aliases ending like a people's name that are places (no plural).
+PLACE_WORDS = {"Dubai", "Abu Dhabi", "Taliban", "Balochistan", "Kurdistan", "Amman", "Milan"}
 # Short official names in our list that headlines never use.
 COUNTRY_SKIP_NAMES = {"Turkey",   # "Turkey Day", turkey dinners: Turkey's other names are enough
                       "Dem. Rep. Congo", "Central African Rep.", "S. Sudan", "Bosnia and Herz.", "Eq. Guinea", "Dominican Rep.",
@@ -378,6 +417,7 @@ def load_things(root: Path = ROOT, subjects_csv: Path | None = None) -> ThingLis
         lon, lat = points.get(slug, (None, None))
         names = [] if name in COUNTRY_SKIP_NAMES else [name]
         aliases = COUNTRY_ALIASES.get(slug, [])
+        aliases = aliases + [a + "s" for a in aliases if re.search(r"(an|i)$", a) and " " not in a and a not in PLACE_WORDS]   # Cubans, Israelis
         lower = [n for n in names + aliases if not (n.isupper() or n in COUNTRY_CASE or n.startswith("U."))]
         exact = [n for n in names + aliases if n not in lower]
         if lower:
@@ -432,6 +472,26 @@ class Hit:
     text: str        # the words in the headline that named it
 
 
+# Words for a person that a nationality word can describe ("Australian expert", "Chinese-born scientist").
+PERSON_WORDS = re.compile(
+    r"\s*(?:-born\s+|-american\s+|-british\s+)?(?:expert|experts|scientist|scientists|researcher|researchers|professor|academic|economist|economists|analyst|analysts|"
+    r"journalist|journalists|reporter|author|writer|engineer|engineers|geologist|geologists|doctor|doctors|tourist|tourists|student|students|"
+    r"national|nationals|citizen|citizens|man|woman|men|women|boy|girl|teen|teenager|actor|actress|singer|star|athlete|player|"
+    r"billionaire|businessman|businesswoman|entrepreneur|investor|mother|father|-born)\b",
+    re.I,
+)
+
+
+def _describes_person(title: str, h: "Hit") -> bool:
+    """A nationality word (not the country's own name) followed by a word for a person."""
+    word = h.text
+    if word.lower() == h.thing.name.lower() or " " in word.strip() and not word.lower().startswith(("south ", "north ")):
+        return False
+    if not re.search(r"(?:an|ian|ish|ese|i|ch|ic)$", word, re.I):
+        return False
+    return bool(PERSON_WORDS.match(title, h.end))
+
+
 def find_hits(title: str, things: list[Thing]) -> list[Hit]:
     """What a headline names, in the order it names them, with the words that named each one.
     A name inside a longer name is not counted: "Anglo American" is the company, not America."""
@@ -444,6 +504,9 @@ def find_hits(title: str, things: list[Thing]) -> list[Hit]:
     index = getattr(things, "index", None)
     if index is not None:
         hits += [Hit(t, a, b, title[a:b]) for t, a, b in index.search(title)]
+    # "Australian expert" or "Indian-born chief" describes a person, not where the story happens
+    # (an Indian mine blast was filed under Australia because its headline quoted an Australian expert).
+    hits = [h for h in hits if not (h.thing.kind == "country" and _describes_person(title, h))]
     kept = [h for h in hits
             if not any(o.thing.slug != h.thing.slug and o.start <= h.start and o.end >= h.end and (o.end - o.start) > (h.end - h.start)
                        for o in hits)]
@@ -453,9 +516,53 @@ def find_hits(title: str, things: list[Thing]) -> list[Hit]:
     return list(first.values())
 
 
+# "Australian expert says ...": a country named only as the nationality of someone quoted is not where
+# the story happened (desktop review 28 Dec: an Indian mine blast filed under Australia).
+QUOTED_PERSON = re.compile(
+    r"\s+(experts?|analysts?|scientists?|economists?|researchers?|professors?|academics?|commentators?|"
+    r"journalists?|authors?|academy|university|think[- ]tank|study|report|media|press|newspaper)\b",
+    re.I,
+)
+
+
+def drop_quoted_nationals(title: str, hits: list[Hit]) -> list[Hit]:
+    """Leave out a country named only as the nationality of a commentator, when the headline names something else."""
+    def quoted(h: Hit) -> bool:
+        return h.thing.kind == "country" and h.text[:1].isupper() and h.text.endswith(("an", "ese", "ish", "i")) \
+            and bool(QUOTED_PERSON.match(title, h.end))
+    keep = [h for h in hits if not quoted(h)]
+    return keep if keep and len(keep) < len(hits) else hits
+
+
 def find_things(title: str, things: list[Thing]) -> list[Thing]:
     """What a headline names, in the order it names them."""
     return [h.thing for h in find_hits(title, things)]
+
+
+# Where it happened leads over who did it: "US strikes on Cuba" is put at Cuba, "British copper mine in
+# Chile" at Chile (test report 29 Dec 2026, L8). The site has the same rule (newsScene.ts).
+HAPPENS = {"conflict", "accident", "disaster", "strike", "outage", "sanctions"}
+_AREA = r"(?:the )?(?:(?:north|south|east|west|southern|northern|eastern|western|central) )?$"
+_SCENE_LEAD = re.compile(r"\b(?:in|on|off|against|near|across|inside|attack|attacks|attacked|bombs|bombed|invades|invaded) " + _AREA, re.I)
+_SANCTION_LEAD = re.compile(r"\b(?:on|against|in) " + _AREA, re.I)
+
+
+def scene(title: str, about: list[Thing], kind: str | None) -> Thing | None:
+    """The country a headline says it happened in or was done to, when it names two or more. None when it does not say."""
+    countries = [t for t in about if t.kind == "country" and t.pattern is not None]
+    if len(countries) < 2 or kind not in HAPPENS:
+        return None
+    lead = _SANCTION_LEAD if kind == "sanctions" else _SCENE_LEAD
+    best: tuple[int, Thing] | None = None
+    for t in countries:
+        for m in t.pattern.finditer(title):
+            word = m.group(0)
+            # "on Russia's orders" and "in Russian hands" do not say where.
+            if re.match(r"['’\-]", title[m.end():]) or (word.lower() != t.name.lower() and re.search(r"(?:an|ian|ish|ese|i)$", word, re.I)):
+                continue
+            if lead.search(title[:m.start()]) and (best is None or m.start() < best[0]):
+                best = (m.start(), t)
+    return best[1] if best else None
 
 
 # ---------------------------------------------------------------- articles -> events
@@ -509,6 +616,8 @@ class Event:
     also: list[dict] = field(default_factory=list)   # the same story on other websites
     tone: float | None = None    # GDELT's average tone of the story: below 0 negative, above 0 positive
     matched: dict[str, str] = field(default_factory=dict)   # slug -> the headline's words that named it
+    bare: bool = False           # names only a country and no word about the economy: kept only as a big story
+    outlets: set[str] = field(default_factory=set)   # websites that ran it, beyond the 8 kept in "also"
 
     @property
     def day(self) -> str:
@@ -534,8 +643,53 @@ def _tokens(t: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", t.lower()) if len(w) > 2}
 
 
+# Translated (Chinese-language) stories carry no English headline, so their kind comes from the
+# themes GDELT found in its own English translation. Only themes that name one kind clearly.
+THEME_KIND: list[tuple[str, str]] = [
+    ("SANCTIONS", "sanctions"),
+    ("ARMEDCONFLICT", "conflict"),
+    ("NATURAL_DISASTER", "disaster"),
+    ("MANMADE_DISASTER", "accident"),
+    ("STRIKE", "strike"),
+    ("PROTEST", "protest"),
+]
+TRANSLATED_NOTE = " (Chinese-language report)"
+
+
+def theme_kind(themes: list[str]) -> str | None:
+    for prefix, kind in THEME_KIND:
+        if any(t == prefix or t.startswith(prefix + "_") for t in themes):
+            return kind
+    return None
+
+
+def translated_survey(articles: list[dict], things: list[Thing], top: int = 25) -> dict:
+    """What the Chinese-language stream would add, for a person to check before it is switched on:
+    outlets, organisations, themes, and the stories whose organisations name something on our map."""
+    rows = [a for a in articles if (a.get("language") or "English") != "English" and a.get("orgs") is not None]
+    named = []
+    for a in rows:
+        hits = [h.thing for h in find_hits("; ".join(o.title() for o in a["orgs"]), things)]
+        on_map = [t.slug for t in hits if t.kind in ("company", "site", "good")]
+        if on_map:
+            named.append({"title": a.get("title"), "domain": a.get("domain"), "kind": theme_kind(a.get("themes") or []),
+                          "about": on_map[:6], "trusted": is_trusted(a.get("domain") or "")})
+    return {
+        "stories": len(rows),
+        "about_china": sum("CH" in (a.get("countries") or []) for a in rows),
+        "naming_something_on_our_map": len(named),
+        "with_a_kind": sum(1 for n in named if n["kind"]),
+        "from_trusted_outlets": sum(1 for n in named if n["trusted"]),
+        "outlets": collections.Counter(a.get("domain") for a in rows).most_common(top),
+        "organisations": collections.Counter(o for a in rows for o in a["orgs"]).most_common(top),
+        "themes": collections.Counter(t for a in rows for t in (a.get("themes") or [])).most_common(top),
+        "examples": named[-40:],
+    }
+
+
 def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | None = None,
-              company_kinds: bool = True) -> tuple[list[Event], dict]:
+              company_kinds: bool = True, translated: bool = False,
+              recent: list[dict] | None = None) -> tuple[list[Event], dict]:
     """GDELT articles -> events, plus counts of what was kept and why the rest were not."""
     counts = {"articles": len(articles), "not_english": 0, "no_event_words": 0, "nothing_on_our_map": 0,
               "not_about_the_economy": 0, "not_about_a_company": 0, "same_story": 0, "events": 0}
@@ -546,21 +700,45 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
         if not url.startswith(("http://", "https://")) or url in seen_urls:
             continue
         seen_urls.add(url)
-        if (a.get("language") or "English") != "English":
+        foreign = (a.get("language") or "English") != "English"
+        if foreign and not (translated and a.get("orgs") is not None):
             counts["not_english"] += 1
             continue
-        title = clean_title(a.get("title", ""))
-        if len(title) < 15:
-            counts["no_event_words"] += 1
-            continue
-        if INVESTMENT_TIPS.search(title):
-            counts["share_tips_left_out"] = counts.get("share_tips_left_out", 0) + 1
-            continue
-        kind = classify(title)
-        if not kind:
-            counts["no_event_words"] += 1
-            continue
-        hits = find_hits(title, things)
+        if foreign:
+            # Chinese-language story: kind from GDELT's themes, names from its organisations, and only
+            # when it names a company, site or good on our map (a country alone is not enough).
+            title = clean_title(a.get("title", ""))
+            kind = theme_kind(a.get("themes") or [])
+            if INVESTMENT_TIPS.search(title):
+                counts["share_tips_left_out"] = counts.get("share_tips_left_out", 0) + 1
+                continue
+            if not title or not kind:
+                counts["translated_no_kind"] = counts.get("translated_no_kind", 0) + 1
+                continue
+            hits = [h for h in find_hits("; ".join(o.title() for o in a["orgs"]), things) if h.thing.kind != "country"]
+            if not hits:
+                counts["translated_nothing_on_our_map"] = counts.get("translated_nothing_on_our_map", 0) + 1
+                continue
+            title = title[:300] + TRANSLATED_NOTE
+            counts["translated_kept"] = counts.get("translated_kept", 0) + 1
+        else:
+            title = clean_title(a.get("title", ""))
+            if len(title) < 15:
+                counts["no_event_words"] += 1
+                continue
+            if INVESTMENT_TIPS.search(title):
+                counts["share_tips_left_out"] = counts.get("share_tips_left_out", 0) + 1
+                continue
+            kind = classify(title)
+            hits = None
+            if kind not in ("conflict", "sanctions", "trade_restriction") and re.search(r"\b(strikes?|bomb|raids?|invades)", title, re.I):
+                hits = find_hits(title, things)
+                if armed_strike(title, hits):
+                    kind = "conflict"
+            if not kind:
+                counts["no_event_words"] += 1
+                continue
+            hits = drop_quoted_nationals(title, find_hits(title, things) if hits is None else hits)
         about = [h.thing for h in hits]
         if not about:
             counts["nothing_on_our_map"] += 1
@@ -571,10 +749,18 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
         if kind in COMPANY_TYPES and not any(t.kind == "company" or (t.kind == "site" and not t.slug.startswith("chokepoint-")) for t in about):
             counts["not_about_a_company"] += 1
             continue
+        bare = False
         if kind in ECONOMY_NEEDED and not any(t.kind != "country" for t in about) and not ECONOMY.search(title):
             counts["not_about_the_economy"] += 1
-            continue
+            if not may_be_big(kind, title):
+                continue
+            bare = True   # held back: kept only if it turns out to be a big story
         place = max((t for t in about if t.rank and t.lon is not None), key=lambda t: t.rank, default=None)
+        hit = struck_country(title, hits) if kind == "conflict" and (place is None or place.rank == 1) else None
+        if hit is not None and hit.lon is not None:
+            place = hit
+        elif place and place.kind == "country":
+            place = scene(title, about, kind) or place
         seen_at = _seen(a.get("seendate", ""))
         if not seen_at:
             continue
@@ -592,10 +778,12 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
             place=place,
             tone=a.get("tone"),
             matched={h.thing.slug: h.text[:120] for h in hits},
+            bare=bare,
         )
         twin = _same_story(ev, events)
         if twin:
             counts["same_story"] += 1
+            twin.outlets.add(ev.domain)
             _add_source(twin, ev, trusted)
             continue
         events.append(ev)
@@ -603,8 +791,84 @@ def to_events(articles: list[dict], things: list[Thing], trusted: set[str] | Non
     on = FILTER_ON if trusted is None else True
     kept = [e for e in events if not on or is_trusted(e.domain, trusted)]
     counts["not_a_trusted_outlet"] = len(events) - len(kept)
+    big = big_stories(kept, trusted, recent or [])
+    counts["big_stories"] = len(big)
+    counts["not_about_the_economy"] -= len(big)
+    kept = [e for e in kept if not e.bare or e.id in big]
     counts["events"] = len(kept)
     return kept, counts
+
+
+# ---------------------------------------------------------------- the big story rule
+
+BIG_KINDS = {"conflict", "disaster", "outage", "protest", "strike"}
+BIG_OUTLETS = 3      # different trusted outlets on the same country and kind of event ...
+BIG_HOURS = 3        # ... within this many hours
+BIG_PER_SLOT = 2     # at most this many headlines a country every BIG_HOURS (the most widely run) ...
+BIG_PER_DAY = 10     # ... and this many in any 24 hours, so one war never fills the page
+
+# Comment, questions and explainers: fine to read, but not the event itself.
+SOFT = re.compile(
+    r"\?|\bfact[- ]?check|\bopinion\b|\banalysis\b|\beditorial\b|^(how|why|what|who|when|where|did|does|is|are|can|could|will|should)\b|\bexplain(ed|er|s)\b"
+    r"|\bin (pictures|photos)\b|\b(watch|video|podcast|letters?|cartoon|review|recap|briefing|wrap)\b|\banniversary\b|\bpolls?\b|\bpresidential hopes\b|\bcolumn\b"
+    r"|\blook back\b|\bhistory of\b|\byears? (ago|since|after)\b|\bpolymarket\b|\bbets?\b|\bfather\b|\bcamera\b|\brecalling\b|^from\b|\bremember(s|ed|ing)?\b"
+    # Crime and a bank's or app's own trouble: not a country's big event.
+    r"|\b(gunm[ae]n|shooting|shot|stabb\w+|murder\w*|boyfriend|girlfriend|husband|wife|gofundme|suspects?|sentenced)\b|\bcyber|\bransomware\b|\bhack\w*|\bbank\w*\b|\w+bank\b",
+    re.I,
+)
+# A held-back "conflict" must be armed force between or inside countries, not any "attack".
+WARFARE = re.compile(
+    r"\b(air ?)?strikes?\b|\bmilitary\b|\bmissiles?\b|\bdrones?\b|\btroops\b|\bwar(planes?|ships?)?\b|\binva(sion|d\w+)\b|\bbomb(s|ed|ing|ings|er|ers|ards?|arded|ardment)?\b"
+    r"|\bcoup\b|\bmartial law\b|\barmy\b|\bnav(y|al)\b|\bblockade[sd]?\b|\brockets?\b|\bshelling\b|\bUS attacks?\b|\bU\.S\. attacks?\b|\bRussian attacks?\b|\bIsraeli attacks?\b|\bclashes\b",
+    re.I,
+)
+
+
+def may_be_big(kind: str, title: str) -> bool:
+    return kind in BIG_KINDS and not SOFT.search(title) and (kind != "conflict" or bool(WARFARE.search(title)))
+
+
+def _lands(ev: Event) -> list[str]:
+    return [t.slug for t in ev.about if t.kind == "country"]
+
+
+def big_stories(kept: list[Event], trusted: set[str] | None, recent: list[dict]) -> set[str]:
+    """The ids of the held-back headlines that are big stories. recent: what the database already holds from the
+    last day ({"seen_at", "type", "slug", "title"}), so hourly runs share one daily limit and do not repeat a headline."""
+    said: dict[str, list[tuple[float, set[str]]]] = {}
+    for r in recent:
+        said.setdefault(r["slug"], []).append((_epoch(r["seen_at"]), _tokens(r["title"])))
+    # Every trusted report on a country and kind, held back or not, shows how big the story is.
+    reports: dict[tuple[str, str], list[tuple[float, str]]] = {}
+    for e in kept:
+        for land in _lands(e):
+            for d in {e.domain, *(x["domain"] for x in e.also), *e.outlets}:
+                if is_trusted(d, trusted):
+                    reports.setdefault((land, e.type), []).append((_epoch(e.seen_at), d))
+
+    def widely_run(e: Event) -> int:
+        return sum(is_trusted(d, trusted) for d in {e.domain, *(x["domain"] for x in e.also), *e.outlets})
+
+    out: set[str] = set()
+    span = BIG_HOURS * 3600
+    for e in sorted((e for e in kept if e.bare), key=lambda e: (int(_epoch(e.seen_at) // span), -widely_run(e), e.seen_at)):
+        t = _epoch(e.seen_at)
+        words = _tokens(e.title)
+        ok = False
+        full = False
+        for land in _lands(e):
+            near = {d for u, d in reports.get((land, e.type), []) if abs(u - t) <= span}
+            ok = ok or len(near) >= BIG_OUTLETS
+        # The limits count for the country the story is most about: the one with the most reports.
+        land = max(_lands(e), key=lambda s: len(reports.get((s, e.type), [])))
+        before = said.get(land, [])
+        if sum(int(u // span) == int(t // span) for u, _ in before) >= BIG_PER_SLOT or sum(abs(t - u) < 86400 for u, _ in before) >= BIG_PER_DAY:
+            full = True
+        repeat = any(w and words and len(w & words) / len(w | words) >= 0.4 for u, w in before if abs(t - u) < 2 * 86400)
+        if ok and not full and not repeat:
+            out.add(e.id)
+            said.setdefault(land, []).append((t, words))
+    return out
 
 
 def _add_source(twin: Event, ev: Event, trusted: set[str] | None) -> None:
@@ -613,7 +877,9 @@ def _add_source(twin: Event, ev: Event, trusted: set[str] | None) -> None:
         return
     if is_trusted(ev.domain, trusted) and not is_trusted(twin.domain, trusted):
         twin.also.insert(0, {"domain": twin.domain, "url": twin.url})
-        twin.domain, twin.url = ev.domain, ev.url
+        # The trusted website's own headline and what it names come with it, never the first website's wording.
+        twin.domain, twin.url, twin.title, twin.about, twin.matched = ev.domain, ev.url, ev.title, ev.about, ev.matched
+        twin.place, twin.lon, twin.lat, twin.tone, twin.bare = ev.place, ev.lon, ev.lat, ev.tone, ev.bare
     elif len(twin.also) < 8:
         twin.also.append({"domain": ev.domain, "url": ev.url})
     elif is_trusted(ev.domain, trusted):
@@ -655,6 +921,9 @@ def _q(v) -> str:
     return "'" + str(v).replace("'", "''") + "'"
 
 
+KEEP_TAGGED_DAYS = 365
+
+
 def to_sql(events: list[Event], window_days: int, max_rows: int, run_end: str, counts: dict) -> str:
     """Adds new events (an event already loaded keeps its row, with its 'also' list topped up) and
     removes events older than the window, then keeps at most max_rows. One transaction."""
@@ -672,8 +941,12 @@ def to_sql(events: list[Event], window_days: int, max_rows: int, run_end: str, c
                 f"insert into news_event_about (event_id, slug, kind, name, pos, matched) values ({_q(ev.id)}, {_q(t.slug)}, {_q(t.kind)}, {_q(t.name)}, {pos}, {_q(ev.matched.get(t.slug))}) on conflict do nothing;"
             )
     lines += [
-        f"delete from news_event where day < (current_date - {int(window_days)});",
-        f"delete from news_event where id in (select id from news_event order by seen_at desc offset {int(max_rows)});",
+        # Stories tagged to a company or site stay a year (company and site pages offer "older news, up to a
+        # year", and the news backfill loads three months of them); the rest go after the window.
+        f"delete from news_event e where e.day < (current_date - {int(window_days)}) and (e.day < current_date - {KEEP_TAGGED_DAYS} or not exists "
+        "(select 1 from news_event_about a where a.event_id = e.id and a.kind in ('company', 'site')));",
+        f"delete from news_event where id in (select e.id from news_event e where not exists (select 1 from news_event_about a "
+        f"where a.event_id = e.id and a.kind in ('company', 'site')) order by e.seen_at desc offset {int(max_rows)});",
         "insert into news_meta (id, updated_at, last_query_end, window_days, source_name, source_url, last_run) values (1, now(), "
         + f"{_q(run_end)}, {int(window_days)}, {_q(SOURCE_NAME)}, {_q(SOURCE_URL)}, {_q(json.dumps(counts))}::jsonb) "
         + "on conflict (id) do update set updated_at = excluded.updated_at, last_query_end = excluded.last_query_end, "

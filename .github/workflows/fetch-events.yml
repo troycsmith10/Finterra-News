@@ -33,9 +33,13 @@ on:
         description: "Read from this time (e.g. 2026-12-25T00:00:00Z; at most 24 hours back) instead of the last run, to test the rules"
         required: false
         default: ""
+      until:
+        description: "Read up to this time instead of now, to read a past day again (the next run carries on from here)"
+        required: false
+        default: ""
   push:
     branches: [main]
-    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql", "db/migrations/0127_news_subjects.sql"]
+    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", "apps/web/src/lib/countryWords.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql", "db/migrations/0127_news_subjects.sql"]
 
 permissions:
   contents: read
@@ -43,7 +47,7 @@ permissions:
   actions: write   # only to keep the schedule switched on (see the last step)
 
 concurrency:
-  group: fetch-events-${{ github.ref }}
+  group: fetch-events-${{ github.ref }}${{ github.ref != 'refs/heads/main' && github.run_id || '' }}
   cancel-in-progress: false
 
 jobs:
@@ -59,12 +63,15 @@ jobs:
       # Company news kinds (deals, results, projects, courts, leadership): set the repository variable
       # NEWS_COMPANY_KINDS to "on" once the website release that shows them is live. Off by default.
       NEWS_COMPANY_KINDS: ${{ inputs.company_kinds || vars.NEWS_COMPANY_KINDS }}
+      # Chinese-language stories (data/pipelines/events/run.py): "survey" or "on" doubles the files read. Off.
+      NEWS_TRANSLINGUAL: ${{ vars.NEWS_TRANSLINGUAL || 'off' }}
     steps:
       - uses: actions/checkout@v4
         with:
           sparse-checkout: |
             data/pipelines/events
             apps/web/src/lib/trustedSources.json
+            apps/web/src/lib/countryWords.json
             apps/web/public/search/core.json
             apps/web/public/geo/countries-110m.geojson
             db/migrations/0023_news_events.sql
@@ -121,7 +128,7 @@ jobs:
           echo "mode=$mode" >> "$GITHUB_OUTPUT"
       - name: 2. Read GDELT's news files since the last run
         if: steps.room.outputs.mode == 'add'
-        run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ inputs.since || steps.room.outputs.since }}"
+        run: python3 -u data/pipelines/events/run.py fetch "$WORK" --since "${{ inputs.since || steps.room.outputs.since }}" ${{ inputs.until && format('--until "{0}"', inputs.until) || '' }}
       - name: 3a. Read the companies and sites a story can be tagged to (read-only)
         if: steps.room.outputs.mode == 'add' && env.DATABASE_URL != ''
         shell: bash
@@ -134,6 +141,21 @@ jobs:
             echo "Companies and sites to look for: $(($(wc -l < "$WORK/subjects.csv") - 1))"
           else
             rm -f "$WORK/subjects.csv"; echo "::warning::Could not read companies and sites; tagging to the search list only this run"
+          fi
+      - name: 3b. Read the last two days' country-only headlines (read-only)
+        if: steps.room.outputs.mode == 'add' && env.DATABASE_URL != ''
+        shell: bash
+        run: |
+          # For the big story rule (events.py): hourly runs share one daily limit per country and don't repeat a headline.
+          if psql "$DATABASE_URL" -X -q -v ON_ERROR_STOP=1 -c "copy (
+              select to_char(e.seen_at at time zone 'UTC', 'YYYY-MM-DD\"T\"HH24:MI:SS\"Z\"') as seen_at, e.event_type as type, a.slug, e.title
+              from public.news_event e join public.news_event_about a on a.event_id = e.id
+              where e.day >= current_date - 2
+                and not exists (select 1 from public.news_event_about x where x.event_id = e.id and x.kind <> 'country')
+            ) to stdout with csv header" > "$WORK/recent.csv"; then
+            echo "Country-only headlines already held: $(($(wc -l < "$WORK/recent.csv") - 1))"
+          else
+            rm -f "$WORK/recent.csv"; echo "::warning::Could not read the last two days; limits apply to this run alone"
           fi
       - name: 3. Keep the events about things on our map
         if: steps.room.outputs.mode == 'add'

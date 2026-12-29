@@ -2,7 +2,9 @@
 The headlines below are made up for the tests; none of them is loaded anywhere."""
 
 import sys
+import re
 import unittest
+from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -32,6 +34,30 @@ class Classify(unittest.TestCase):
         }
         for title, kind in cases.items():
             self.assertEqual(events.classify(title), kind, title)
+
+    def test_attacks_are_not_accidents(self):
+        cases = {
+            "Russian strikes kill 4 in Ukraine, cut Kyiv power ahead of truce": "conflict",
+            "Houthis and Yemen government trade blame after strike kills 17": "conflict",
+            "Iran says third tanker on fire after mine strike east of Hormuz": "conflict",
+            "Coal mine blast in India kills 8": "accident",
+            "No missile, no bomb: judge's report reconstructs port explosion": "accident",
+            "Lightning strike kills 3 at copper plant in Zambia": "accident",
+            "US port workers strike over pay": "strike",
+        }
+        for title, kind in cases.items():
+            self.assertEqual(events.classify(title), kind, title)
+
+    def test_where_it_happened(self):
+        slugs = lambda t: events.scene(t, [h.thing for h in events.find_hits(t, THINGS)], events.classify(t))  # noqa: E731
+        for title, slug in {
+            "Months of oil blockades preceded the US strikes on Cuba": "CUB",
+            "Russian strikes kill 4 in Ukraine, cut power": "UKR",
+            "Explosion at British copper mine in Chile": "CHL",
+        }.items():
+            got = slugs(title)
+            self.assertEqual(got.slug if got else None, slug, title)
+        self.assertIsNone(slugs("China bans exports of gallium to Japan"))
 
     def test_not_events(self):
         for title in ["Stocks close higher as oil prices fall", "BHP strikes deal with Chinese buyer"]:
@@ -82,6 +108,16 @@ class Things(unittest.TestCase):
         self.assertIn("USA", self.slugs("US imposes sanctions"))
         self.assertNotIn("org-e100000000746", self.slugs("Oil spill leaves shell debris on beach"))
 
+    def test_nationality_of_a_person_is_not_the_place(self):
+        # An Indian mine blast was filed under Australia because the headline quoted an Australian expert.
+        s = self.slugs("Chinakuri mine blast: Australian expert to help Indian rescue teams")
+        self.assertNotIn("AUS", s)
+        self.assertIn("IND", s)
+        self.assertNotIn("CHN", self.slugs("Chinese-born engineer wins award at Indian copper smelter"))
+        self.assertIn("AUS", self.slugs("Australian miners strike over pay"))
+        self.assertIn("AUS", self.slugs("Australian exports of iron ore fall"))
+        self.assertIn("AUS", self.slugs("Australia expert panel reviews coal mine"))
+
     def test_chokepoint_alias(self):
         self.assertIn("chokepoint-strait-of-hormuz", self.slugs("Tanker seized near Hormuz"))
 
@@ -111,7 +147,7 @@ class ToEvents(unittest.TestCase):
         self.assertEqual(counts["not_english"], 1)
         sql = events.to_sql(evs, 14, 3000, "2026-12-01T13:00:00Z", counts)
         self.assertIn("on conflict (id) do nothing", sql)
-        self.assertIn("delete from news_event where day < (current_date - 14)", sql)
+        self.assertIn("delete from news_event e where e.day < (current_date - 14) and (e.day < current_date - 365", sql)  # tagged stories stay a year
 
     def test_quotes_are_safe(self):
         evs, counts = events.to_events([art("Strike at O'Brien's coal mine in Australia by union workers", "https://x.example/'1")], THINGS)
@@ -143,6 +179,111 @@ class GkgFiles(unittest.TestCase):
         self.assertEqual([t.strftime("%H:%M") for t in times], ["11:15", "11:30", "11:45", "12:00"])
         self.assertEqual(len(fetch_gdelt.file_times(end - timedelta(days=5), end)), 96)   # capped at 24 hours
         self.assertTrue(fetch_gdelt.file_url(times[0]).endswith("/20261201111500.gkg.csv.zip"))
+
+    def test_translated_rows_keep_chinese_only(self):
+        cols = [""] * 27
+        cols[1] = "20261201123000"
+        cols[3] = "caixin.com"
+        cols[4] = "https://caixin.com/a"
+        cols[7] = "STRIKE;ECON_STOCKMARKET"
+        cols[9] = "1#China#CH#CH##35#105#CH;1#Chile#CI#CI##-30#-71#CI"
+        cols[13] = "byd;contemporary amperex technology"
+        cols[15] = "-2,1,3"
+        cols[25] = "srclc:zho;eng:GT-ZHO 1.0"
+        cols[26] = "<PAGE_TITLE>比亚迪工厂罢工</PAGE_TITLE>"
+        spanish = cols[:]
+        spanish[4] = "https://example.es/b"
+        spanish[25] = "srclc:spa;eng:GT-SPA 1.0"
+        rows = fetch_gdelt.parse_rows("\t".join(cols) + "\n" + "\t".join(spanish), translated=True)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["language"], "Chinese")
+        self.assertEqual(rows[0]["countries"], ["CH", "CI"])
+        self.assertEqual(rows[0]["orgs"], ["byd", "contemporary amperex technology"])
+        self.assertTrue(fetch_gdelt.file_url(datetime(2026, 12, 1, 11, 15), True).endswith("/20261201111500.translation.gkg.csv.zip"))
+
+    def test_translated_kind_from_themes(self):
+        self.assertEqual(events.theme_kind(["ECON_STOCKMARKET", "STRIKE"]), "strike")
+        self.assertEqual(events.theme_kind(["NATURAL_DISASTER_FLOODS"]), "disaster")
+        self.assertIsNone(events.theme_kind(["ECON_STOCKMARKET", "STRIKES_ELSEWHERE"]))
+
+    def test_translated_stories_need_the_switch_and_a_name_on_our_map(self):
+        byd = events.Thing("company-byd", "company", "BYD", re.compile(r"\bBYD\b", re.I))
+        china = events.Thing("CHN", "country", "China", re.compile(r"\bChina\b", re.I), rank=1)
+        a = {"title": "比亚迪工厂罢工", "url": "https://caixin.com/a", "seendate": "20261201T123000Z", "domain": "caixin.com",
+             "language": "Chinese", "orgs": ["byd"], "themes": ["STRIKE"], "countries": ["CH"]}
+        only_china = dict(a, url="https://caixin.com/b", orgs=["china"])
+        evs, counts = events.to_events([a, only_china], events.ThingList([byd, china]), trusted={"caixin.com"})
+        self.assertEqual((len(evs), counts["not_english"]), (0, 2))
+        evs, counts = events.to_events([a, only_china], events.ThingList([byd, china]), trusted={"caixin.com"}, translated=True)
+        self.assertEqual(len(evs), 1)
+        self.assertEqual(evs[0].type, "strike")
+        self.assertTrue(evs[0].title.endswith(events.TRANSLATED_NOTE))
+        self.assertEqual(counts["translated_nothing_on_our_map"], 1)
+        survey = events.translated_survey([a, only_china], events.ThingList([byd, china]))
+        self.assertEqual((survey["stories"], survey["naming_something_on_our_map"]), (2, 1))
+
+
+class BigStories(unittest.TestCase):
+    """29 Dec 2026: trusted outlets ran over 700 headlines on the US strikes on Cuba in two days; the job kept 8."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.things = events.load_things()
+
+    def run_on(self, rows, recent=None):
+        arts = [{"title": t, "url": f"https://{d}/{i}", "seendate": when, "domain": d, "language": "English", "tone": 0.0}
+                for i, (t, d, when) in enumerate(rows)]
+        kept, _ = events.to_events(arts, self.things, trusted={"a.com", "b.com", "c.com", "d.com", "e.com"}, recent=recent)
+        return kept
+
+    CUBA = [
+        ("Trump says US has launched 'precision strike' against Cuba", "a.com", "20261228T081500Z"),
+        ("U.S. launches military strike on Cuba", "b.com", "20261228T081500Z"),
+        ("US strikes Cuban military targets in long-threatened operation", "c.com", "20261228T083000Z"),
+        ("Havana wakes to US air strikes on Cuba", "d.com", "20261228T084500Z"),
+        ("World reacts to US military attack on Cuba", "e.com", "20261228T090000Z"),
+    ]
+
+    def test_a_big_story_is_kept_without_a_word_about_the_economy(self):
+        kept = self.run_on(self.CUBA)
+        self.assertTrue(kept)
+        self.assertTrue(all(e.type == "conflict" and "CUB" in {t.slug for t in e.about} for e in kept))
+        self.assertLessEqual(len(kept), 2 * events.BIG_PER_SLOT)
+
+    def test_the_headline_is_the_trusted_outlets_own(self):
+        rows = [("US strike on Cuba halts Havana port shipping -Other Wire", "x.com", "20261228T081500Z"),
+                ("US strike on Cuba halts Havana port shipping", "a.com", "20261228T083000Z")]
+        kept = self.run_on(rows)
+        self.assertEqual([(e.title, e.domain) for e in kept], [(rows[1][0], "a.com")])
+
+    def test_one_outlet_alone_is_not_a_big_story(self):
+        self.assertEqual(self.run_on(self.CUBA[:1]), [])
+
+    def test_the_daily_limit_counts_what_the_database_holds(self):
+        held = [{"seen_at": f"2026-12-28T0{i % 8}:00:00Z", "type": "conflict", "slug": s, "title": f"Headline {i}"}
+                for i in range(events.BIG_PER_DAY) for s in ("CUB", "USA")]
+        self.assertEqual(self.run_on(self.CUBA, held), [])
+
+    def test_comment_and_crime_are_not_big_stories(self):
+        for t in ("How did the US strike Cuba?", "US attack: gunman shot in California temple", "Bank hit by US drone strike rumours"):
+            self.assertFalse(events.may_be_big("conflict", t), t)
+
+    def test_the_story_sits_where_the_strike_landed(self):
+        kept = self.run_on([("US strikes on Cuba disrupt flights", "a.com", "20261228T081500Z"), ("Russia attacks Ukraine power grid", "b.com", "20261228T081500Z")])
+        self.assertEqual([e.place.slug for e in kept], ["CUB", "UKR"])
+
+    def test_words_for_a_country(self):
+        for t, slug in (("Havana port hit", "CUB"), ("Cubans face fuel shortage", "CUB"), ("Syrian oil exports", "SYR"), ("Beirut blast", "LBN")):
+            self.assertIn(slug, {x.slug for x in events.find_things(t, self.things)}, t)
+        self.assertNotIn("POL", {x.slug for x in events.find_things("Workers polish steel", self.things)})
+
+    def test_armed_strikes_and_workers_strikes(self):
+        def kind(t):
+            return events.armed_strike(t, events.find_hits(t, self.things))
+        for t in ("Oil futures steady after US strike on Cuba", "US strikes Cuba", "Stocks slip after strikes on Cuba", "Trump's Cuba strikes unsettle markets"):
+            self.assertTrue(kind(t), t)
+        for t in ("Dock workers strike in Chile", "India strikes trade deal with Peru", "Rail unions strike across France", "Japan strikes Australia LNG deal"):
+            self.assertFalse(kind(t), t)
 
 
 if __name__ == "__main__":
@@ -178,3 +319,49 @@ class Trusted(unittest.TestCase):
         self.assertEqual(evs[0].domain, "reuters.com")
         self.assertEqual(evs[0].url, "https://www.reuters.com/b")
         self.assertEqual(evs[0].also, [{"domain": "example.com", "url": "https://blog.example.com/a"}])
+
+
+def test_site_review_28_dec_kinds():
+    """Headlines the 28 Dec 2026 site review found filed under the wrong kind."""
+    import events as e
+    assert e.classify("Vodafone hit by cyber attack, services down") == "outage"
+    assert e.classify("Police seize 2 million litres of smuggled diesel") == "legal"
+    assert e.classify("Oil snaps rally as US stockpiles rise") is None
+    assert e.classify("Serbian ruling party wins landslide victory in election") is None
+    assert e.classify("Opposition blasts government over election result") is None
+    # Real events still count.
+    assert e.classify("Drone attack hits Russian refinery") == "conflict"
+    assert e.classify("Houthis seize cargo ship in Red Sea") == "conflict"
+    assert e.classify("Explosion at chemical plant kills 3") == "accident"
+
+
+def test_desktop_review_28_dec_places():
+    """A country named only as a commentator's nationality is not where the story happened."""
+    import events as e
+    things = e.load_things()
+
+    def slugs(t):
+        return [h.thing.slug for h in e.drop_quoted_nationals(t, e.find_hits(t, things))]
+
+    assert "AUS" not in slugs("West Bengal coal mine blast kills 12, Australian expert says")
+    assert "IND" in slugs("West Bengal coal mine blast kills 12, Australian expert says")
+    # A nationality that is the subject still counts.
+    assert "AUS" in slugs("Australian miners strike at Pilbara iron ore mine")
+    # A data breach is not a supply cut.
+    assert e.classify("Vodafone data breach exposes customer records") is None
+
+
+def test_home_page_test_29_dec():
+    e = events
+    # A bank's online banking or an app going down is not a supply story.
+    assert e.classify("Standard Chartered online banking outage locks out customers") is None
+    assert e.classify("Lloyds app down for thousands of customers") is None
+    assert e.classify("Outage hits HSBC mobile banking") is None
+    # Real outages still count.
+    assert e.classify("Power outage shuts copper smelter in Chile") == "outage"
+    assert e.classify("Refinery offline after fire") in ("outage", "accident")
+    # A seizure that gives the amount, or names authorities or a raid, is law enforcement.
+    assert e.classify("70,000 litres of diesel seized in Dominican port raid") == "legal"
+    assert e.classify("Authorities seize fuel tanker carrying illegal diesel") == "legal"
+    assert e.classify("Houthis seize cargo ship in Red Sea") == "conflict"
+    assert e.classify("Iran seizes tanker in Strait of Hormuz") == "conflict"
