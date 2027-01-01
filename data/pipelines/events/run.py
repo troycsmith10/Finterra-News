@@ -78,6 +78,12 @@ def main() -> None:
           + ("" if index_size else " (no subjects.csv: search list and companies.json only)"), flush=True)
     evs, counts = events.to_events(articles, things, company_kinds=a.company_kinds == "on", translated=a.translingual == "on",
                                     recent=recent_stories(a.work / "recent.csv"))
+    known = a.work / "known.csv"   # saved by mac/refresh_news.py, whose runs look back over hours already read
+    if known.exists():
+        before = len(evs)
+        evs = events.drop_known(evs, events.read_csv(known))
+        counts["already_held"] = before - len(evs)
+        counts["events"] = len(evs)
     print(f"Chinese-language stories: {a.translingual}", flush=True)
     print(f"Company news kinds: {a.company_kinds}", flush=True)
     run_end = a.run_end or searches["to"]
