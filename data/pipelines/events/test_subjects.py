@@ -26,6 +26,9 @@ company,co-cik-2,BORGWARNER INC,,,,t,0
 company,co-dave,Dave Inc,,,,t,0
 company,co-odisha,Odisha,,,,f,5
 company,co-small,Glenmorangie,,,,f,1
+company,co-njr,New Jersey Resources Corp,,,,t,4
+company,co-wvm,South Dakota Mining Group,,,,t,4
+company,co-fq,First Quantum Minerals Ltd,,,,t,4
 place,odisha,Odisha,,,,f,0
 site,mine-kamoa,Kamoa-Kakula Copper Mine,mine,25.6,-10.8,f,0
 site,port-x,Port of Big Harbour,port,1,1,f,0
@@ -87,6 +90,13 @@ class Tagging(unittest.TestCase):
         self.assertNotIn("co-dave", slugs("Regulators urge rejection of Dave's bank charter bid"))
         self.assertNotIn("co-odisha", slugs("Odisha law commission recommends reform"))
         self.assertNotIn("co-small", slugs("Glenmorangie distillery fire"))   # not listed, owns one site
+
+    def test_a_company_named_after_a_place_needs_its_full_name(self):
+        self.assertNotIn("co-njr", slugs("Franklin Township, New Jersey, homeowner battles HOA over a $9,145 claim"))
+        self.assertNotIn("co-wvm", slugs("South Dakota ranchers face a dry winter"))
+        self.assertIn("co-njr", slugs("New Jersey Resources raises its dividend"))
+        self.assertIn("co-wvm", slugs("South Dakota Mining buys a gold project"))
+        self.assertIn("co-fq", slugs("First Quantum restarts its Panama mine"))
 
     def test_sites_need_their_word_and_a_unique_name(self):
         self.assertIn("mine-kamoa", slugs("Flooding halts Kamoa-Kakula mine in Congo"))

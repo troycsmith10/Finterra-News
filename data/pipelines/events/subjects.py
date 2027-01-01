@@ -18,6 +18,8 @@ Companies
     "Global Energy Resources") unless the headline also gives its "Ltd", "Inc", ...
   * One-word everyday names ("Shell", "Vale", "Mint") are never found from here;
     companies.json lists the few we have checked by hand.
+  * A name cut down to a place or a family name ("New Jersey" for "New Jersey Resources",
+    "West Virginia") is never looked for; the full name still is.
   * When two companies would share a name, the listed one with more sites wins;
     if they tie, neither is tagged.
 Sites
@@ -87,6 +89,29 @@ NOT_ONE_WORD = {"edison", "odisha", "orissa", "musk", "trump", "biden", "putin",
                 "jharkhand", "chhattisgarh", "maharashtra", "karnataka", "rajasthan", "telangana", "andhra", "assam", "bihar",
                 "queensland", "tasmania", "ontario", "quebec", "alberta", "manitoba", "saskatchewan", "yukon", "nunavut", "sonora",
                 "chihuahua", "oaxaca", "antofagasta", "atacama", "katanga", "kivu", "siberia", "kuzbass", "yakutia", "sakhalin"}
+
+
+# States, regions and cities of more than one word: a headline with one of these means the place, never a company whose
+# short name it would be ("New Jersey Resources" was tagged to a New Jersey homeowner's claim, 1 Jan 2027).
+PLACE_PHRASES = {"new jersey", "new york", "new mexico", "new hampshire", "new england", "new orleans", "new delhi", "new zealand", "new south wales",
+                 "new brunswick", "north carolina", "south carolina", "north dakota", "south dakota", "west virginia", "rhode island",
+                 "puerto rico", "british columbia", "nova scotia", "prince edward island", "western australia", "south australia",
+                 "northern territory", "northern ireland", "south wales", "west bengal", "tamil nadu", "uttar pradesh", "madhya pradesh",
+                 "andhra pradesh", "himachal pradesh", "hong kong", "inner mongolia", "los angeles", "san francisco", "san diego", "san jose",
+                 "san antonio", "las vegas", "salt lake", "salt lake city", "santa fe", "fort worth", "long island", "long beach", "palm beach",
+                 "kansas city", "oklahoma city", "mexico city", "cape town", "tel aviv", "abu dhabi", "sao paulo", "rio de janeiro", "minas gerais",
+                 "buenos aires", "santa cruz", "kuala lumpur", "ho chi minh", "gulf coast", "great lakes", "great plains", "pacific northwest",
+                 "middle east", "north america", "south america", "latin america", "north sea", "south africa", "south korea", "saudi arabia"}
+
+
+_DIRECTIONS = {"north", "south", "east", "west", "northern", "southern", "eastern", "western", "central", "upper", "lower", "new", "great", "greater", "the", "of",
+               "san", "santa", "saint", "st", "los", "las", "el", "la", "de", "del", "fort", "port", "lake", "mount"}
+
+
+def is_place_like(words: list[str]) -> bool:
+    """Nothing but place or family words and directions: "New Jersey", "South Dakota"."""
+    low = [w.lower() for w in words]
+    return " ".join(low) in PLACE_PHRASES or (any(w in PROPER or w in NOT_ONE_WORD for w in low) and all(w in PROPER or w in NOT_ONE_WORD or w in _DIRECTIONS for w in low))
 
 
 def is_common(word: str, common: set[str] = COMMON) -> bool:
@@ -181,8 +206,14 @@ def company_lookup_names(name: str, listed: bool, common: set[str] = COMMON, own
                          place_names: frozenset[str] | set[str] = frozenset()) -> list[tuple[str, bool]]:
     """(name, exact capitals?) pairs that are safe to look for, following the rules at the top."""
     out = []
+    full = [w for w, _, _ in tokens(_norm(name))]
+    while full and full[-1].lower().rstrip(".") in LEGAL:
+        full = full[:-1]
     for n, legal in company_names(name):
         ws = [w for w, _, _ in tokens(n)]
+        # A place alone never names a company; nor does a name shortened to place or family words ("New Jersey Resources").
+        if len(ws) > 1 and (" ".join(ws).lower() in PLACE_PHRASES or (len(ws) < len(full) and is_place_like(ws))):
+            continue
         letters = sum(c.isalpha() for c in n)
         if letters < 3:
             continue
