@@ -99,6 +99,9 @@ class Job:
         # libpq reads the address from the environment, so the password never shows in the list of running programs.
         self.env = {**os.environ, "PATH": "/opt/homebrew/opt/libpq/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin",
                     "PGCONNECT_TIMEOUT": "20", "PYTHONDONTWRITEBYTECODE": "1"}
+        # GDELT sends callers on to https. Python from python.org has no list of trusted certificates: use macOS's own.
+        if os.path.exists("/etc/ssl/cert.pem"):
+            self.env.setdefault("SSL_CERT_FILE", "/etc/ssl/cert.pem")
         self.env.pop("DATABASE_URL", None)
         self.env.update(pg_env(url))
 
