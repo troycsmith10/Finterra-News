@@ -71,7 +71,7 @@ class Job(mac.Job):
 
     def python(self, step: str, *args: str) -> None:
         old = sys.argv
-        sys.argv = ["run.py", step, *args, "--translingual", "off", "--company-kinds", "off"]
+        sys.argv = ["run.py", step, *args, "--translingual", "off", "--company-kinds", "on"]
         try:
             rules.main()
         finally:

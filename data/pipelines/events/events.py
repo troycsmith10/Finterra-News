@@ -63,7 +63,8 @@ TYPES: list[tuple[str, str, str]] = [
      r"\bsanction(s|ed|ing)?\b|\bembargo(es|ed)?\b|\bblacklist(s|ed|ing)?\b|\basset freezes?\b|\bprice cap\b"),
     ("trade_restriction", "Export or import limits",
      r"\b(export|import)s? (bans?|curbs?|restrictions?|controls?|quotas?|dut(y|ies)|tax(es)?|licen[cs]es?)\b"
-     r"|\bban(s|ned|ning)?\b[^.]{0,30}\b(exports?|imports?|shipments?)\b|\b(exports?|imports?)\b[^.]{0,20}\bbans?\b|\btariffs?\b|\banti-?dumping\b"
+     # An "electricity tariff" is a household's bill, not a tax on trade (accuracy test 31 Dec).
+     r"|\bban(s|ned|ning)?\b[^.]{0,30}\b(exports?|imports?|shipments?)\b|\b(exports?|imports?)\b[^.]{0,20}\bbans?\b|(?<!electricity )(?<!power )(?<!water )(?<!gas )\btariffs?\b|\banti-?dumping\b"
      r"|\b(halt|halts|halted|suspend|suspends|suspended|stop|stops|stopped) (\w+ )?(exports?|imports?|shipments?)\b"),
     ("conflict", "Conflict or attack",
      r"\b(military|missile|precision|naval|retaliatory|pre-?emptive|cross-?border|overnight|deadly) (air ?)?strikes?\b|\bmilitary (action|operations?|intervention|offensive|assault|aggression)\b"
@@ -78,7 +79,8 @@ TYPES: list[tuple[str, str, str]] = [
      r"|\bstrik(e|es|ing)\b[^.]{0,40}\b(workers|miners|dockers|union|unions|staff|employees|pay|wages?)\b"),
     ("disaster", "Natural disaster",
      r"\bearthquakes?\b|\bquakes?\b|\bflood(s|ed|ing)?\b|\bhurricanes?\b|\btyphoons?\b|\bcyclones?\b|\bwildfires?\b|\bbushfires?\b"
-     r"|\btsunamis?\b|\blandslides?\b|\bmudslides?\b|\b(volcanic )?eruptions?\b|\bdroughts?\b|\bheat ?waves?\b|\bblizzards?\b|\btornado(es)?\b"),
+     r"|\btsunamis?\b|\blandslides?\b|\bmudslides?\b|\b(volcanic )?eruptions?\b|\bdroughts?\b|\bheat ?waves?\b|\bblizzards?\b|\btornado(es)?\b"
+     r"|\brains? (kill\w*|leaves? \d+)\b|\btorrential rains?\b"),
     ("accident", "Accident",
      r"\bexplosions?\b|\bexplodes?\b|\bblasts?\b|\bblaze\b|\b(caught|catches|on) fire\b|\bfire (at|in|on|breaks out|hits|engulfs|halts|shuts)\b"
      r"|\b(oil|gas|chemical|toxic|fuel|ammonia|diesel|crude|pipeline|tailings|acid|cyanide)( \w+)? (leaks?|spills?)\b|\bspills?\b|\b(mine|bridge|dam|building|roof|tunnel|wall|tailings|pit|shaft)s? (collapses?|collapsed|cave-?in)\b"
@@ -148,9 +150,26 @@ NOT_EVENTS = re.compile(
     r"|\b(online|mobile|internet|digital|net) banking\b[^.]{0,40}\b(outages?|down|crash(es|ed)?|glitch(es)?|offline|disruptions?)\b"
     r"|\b(outages?|glitch(es)?|crash(es|ed)?|disruptions?)\b[^.]{0,40}\b(online|mobile|internet|digital|net) banking\b|\bbanking (app |apps |services? |platform |system )?outages?\b"
     r"|\b(apps?|websites?|web ?sites?|log-?ins?|atms?|cash machines?|card payments?|payment (systems?|apps?|services?)|trading platforms?)\b[^.]{0,40}\b(outages?|down|crash(es|ed)?|glitch(es)?|offline)\b"
-    r"|\b(outages?|glitch(es)?|crash(es|ed)?)\b[^.]{0,40}\b(apps?|websites?|web ?sites?|online services?|log-?ins?|atms?|card payments?)\b",
+    r"|\b(outages?|glitch(es)?|crash(es|ed)?)\b[^.]{0,40}\b(apps?|websites?|web ?sites?|online services?|log-?ins?|atms?|card payments?)\b"
+    # Accuracy test 31 Dec: a bank under a flood of web traffic, a hack that was stopped and an opinion piece on AI
+    # going down are not attacks or shutdowns, and a "cable strike" is a digger or an anchor hitting a cable.
+    r"|\bdigital services?\b[^.]{0,20}\bdown\b.*|\bd?dos attacks?\b( detected)?|\bcable strikes?\b|\btech outages?\b"
+    r"|\b(foil|block|thwart|prevent|repel)(s|ed)?\b[^.]{0,20}\b(cyber[- ]?attacks?|hack(s|ing)?( attempts?)?)\b|\bcyber ?security attacks?\b",
     re.I,
 )
+
+# Limits being eased, not added: filed as a change of policy, so a cut in tariffs never reads as a new one (31 Dec).
+EASED = re.compile(
+    r"\btariffs? (suspensions?|relief|cuts?|reductions?|exemptions?|waivers?|holidays?)\b"
+    r"|\b(cuts?|lowers?|lowered|scraps?|scrapped|suspends?|suspended|removes?|removed|waives?|waived|eases?|eased) (\w+ ){0,3}(tariffs?|import dut(y|ies)|export (bans?|curbs?|controls?))\b",
+    re.I,
+)
+# How shares or a market moved is comment on a story, not the event itself (31 Dec: "Stocks: R.I.P. Santa Rally").
+MARKET_MOVE = re.compile(
+    r"^stocks?:|\bshares (rall(y|ies)|jump|surge|soar|slump|tumble|slide|fall|drop|rise|gain|sink|climb)s?\b|\bsanta rally\b|\b(ftse|dow|nasdaq|sensex|nifty|s&p)( \d+)? (heads|rises|falls|jumps|slips|gains|closes|ends)\b",
+    re.I,
+)
+
 
 # Share tips and ratings are never kept, whoever wrote them (FCA: we show facts, never a view on a share):
 # "Best stocks to buy", "target price", "upgrade to buy", "shares to watch", "multibagger", ...
@@ -164,7 +183,7 @@ INVESTMENT_TIPS = re.compile(
 
 # Words that make a headline about the economy (rule 3).
 ECONOMY = re.compile(
-    r"\b(mines?|mining|miners?|oil|gas|lng|crude|refiner(y|ies)|pipelines?|ports?|shipping|ships?|tankers?|vessels?|cargo"
+    r"\b(tariffs?|mines?|mining|miners?|oil|gas|lng|crude|refiner(y|ies)|pipelines?|ports?|shipping|ships?|tankers?|vessels?|cargo"
     r"|exports?|imports?|trade|production|output|supply|supplies|plants?|factor(y|ies)|smelters?|steel|power|grid|electricity"
     r"|energy|fuel|airlines?|airspace|flights?|airports?|stocks|stock markets?|commodit(y|ies)|harvest|crops?|grain|fertili[sz]ers?|railways?|rail|freight|supply chains?)\b",
     re.I,
@@ -243,6 +262,11 @@ def classify(title: str) -> str | None:
     kind = _classify(title)
     if kind in ("accident", "outage", "strike") and ARMED.search(title) and not NOT_ARMED.search(title):
         return "conflict"
+    if kind == "trade_restriction":
+        if MARKET_MOVE.search(title):
+            return None
+        if EASED.search(title):
+            return "policy"
     return kind
 
 
@@ -290,9 +314,14 @@ COUNTRY_CASE = {"Chad", "Jordan", "Georgia", "Niger", "Guinea", "Turkey", "Togo"
 # Aliases ending like a people's name that are places (no plural).
 PLACE_WORDS = {"Dubai", "Abu Dhabi", "Taliban", "Balochistan", "Kurdistan", "Amman", "Milan"}
 # Short official names in our list that headlines never use.
-COUNTRY_SKIP_NAMES = {"Turkey",   # "Turkey Day", turkey dinners: Turkey's other names are enough
+COUNTRY_SKIP_NAMES = {"Turkey",   # Matched by TURKEY below, which leaves out "Turkey Day" and turkey dinners
                       "Dem. Rep. Congo", "Central African Rep.", "S. Sudan", "Bosnia and Herz.", "Eq. Guinea", "Dominican Rep.",
                       "Solomon Is.", "Falkland Is.", "Fr. S. Antarctic Lands", "N. Cyprus", "W. Sahara", "eSwatini"}
+
+# The country, not the bird: capitals, and never beside a word about food or farms.
+TURKEY = re.compile(
+    r"(?<![\w-])(?<!Butterball )(?<!Thanksgiving )(?<!Christmas )(?<!Frozen )(?<!Ground )(?<!Roast )(?<!Wild )Turkey(?![\w-])"
+    r"(?!(?i: (day|dinners?|prices?|meat|farm\w*|plants?|production|producers?|sandwich\w*|trots?|breasts?|process\w*|flocks?|growers?|suppl\w+|leg|bacon|burgers?|products?|recalls?|hunt\w*|industry|breeders?|barns?)\b))")
 
 # Goods: our slug -> headline words. Only goods people trade and follow; "lead"
 # (the verb) and "gold" alone (medals) need a second word.
@@ -420,6 +449,8 @@ def load_things(root: Path = ROOT, subjects_csv: Path | None = None) -> ThingLis
         aliases = aliases + [a + "s" for a in aliases if re.search(r"(an|i)$", a) and " " not in a and a not in PLACE_WORDS]   # Cubans, Israelis
         lower = [n for n in names + aliases if not (n.isupper() or n in COUNTRY_CASE or n.startswith("U."))]
         exact = [n for n in names + aliases if n not in lower]
+        if slug == "TUR":
+            things.append(Thing(slug, "country", name, TURKEY, lon, lat, rank=1))
         if lower:
             things.append(Thing(slug, "country", name, _words(lower, case=False), lon, lat, rank=1))
         if exact:
@@ -444,6 +475,8 @@ def load_things(root: Path = ROOT, subjects_csv: Path | None = None) -> ThingLis
         pattern = _words(c["names"], case=True)
         if c.get("not_before"):   # "Samsung SDI" is another company
             pattern = re.compile(pattern.pattern + r"(?!\s+(?:" + "|".join(re.escape(w) for w in c["not_before"]) + r")\b)", pattern.flags)
+        if c.get("not_after"):    # "People's Bank of China" is not Bank of China
+            pattern = re.compile("".join(r"(?<!\b" + re.escape(w) + r" )" for w in c["not_after"]) + "(?:" + pattern.pattern + ")", pattern.flags)
         needs = re.compile(r"\b(?:" + c["needs"] + r")\b") if c.get("needs") else None
         things.append(Thing(slug, "company", c["name"], pattern, needs=needs))
 
