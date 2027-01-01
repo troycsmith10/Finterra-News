@@ -1,0 +1,27 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "buildCommand": "",
+  "regions": [
+    "cdg1"
+  ],
+  "git": {
+    "deploymentEnabled": {
+      "main": true,
+      "claude/*": false
+    }
+  },
+  "functions": {
+    "api/refresh.py": {
+      "maxDuration": 300,
+      "excludeFiles": "{**/test_*.py,.github/**,db/**}"
+    }
+  },
+  "crons": [
+    {
+      "path": "/api/refresh",
+      "schedule": "20,50 * * * *"
+    }
+  ],
+  "outputDirectory": "public"
+}
