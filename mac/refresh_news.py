@@ -159,6 +159,9 @@ class Job:
         if self.dry_run:
             say("Practice run: nothing loaded")
             return
+        self.load()
+
+    def load(self) -> None:
         self.psql("-f", str(self.work / "load.sql"))
 
 

@@ -19,3 +19,11 @@ past the hour, without GitHub and without a runner lane. After the Mac sleeps it
 - Switch on, or apply a change to the timer: `bash mac/install.sh`
 - Switch off: `bash mac/install.sh remove`
 - Log: `~/finterra-work/news-job/news.log`
+
+## The news job on Vercel
+
+`api/refresh.py` does the same work on Vercel at 20 and 50 minutes past each hour (`vercel.json`), so the news
+refreshes when the Mac is off. It is its own small Vercel project, apart from the website. Settings are in that
+project (Production): `DATABASE_URL`, `CRON_SECRET`, and `NEWS_MODE=live` (anything else = practice, loads nothing).
+The Mac and Vercel can both be on: each reads only what the other has not, and nothing is added twice.
+Turn it off: Vercel, this project, Schedules, Cron Jobs, Disable Cron Jobs.
