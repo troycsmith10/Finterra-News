@@ -380,6 +380,44 @@ def test_companies_named_by_their_everyday_name():
     assert "co-cik-320193" not in slugs("Apple exports from New Zealand hit by port strike")
 
 
+def test_banks_and_household_names():
+    """Banks, insurers and firms headlines call by a short name (Troy, 1 Jan 2027: "weird that we have no CBA news")."""
+    def slugs(t):
+        return [h.thing.slug for h in events.find_hits(t, THINGS) if h.thing.kind == "company"]
+
+    right = {
+        "Commonwealth Bank to cut 300 jobs": "co-commonwealth-bank",
+        "CBA fined over overcharged mortgages": "co-commonwealth-bank",
+        "NAB profit falls as business confidence slips": "co-national-australia-bank",
+        "ANZ names new chief executive": "co-lei-jhe42uynwwtjb8yttu19",
+        "HSBC to sell its Australian retail bank": "co-hsbc",
+        "Bank of China profit edges up": "co-bank-of-china",
+        "Visa and Mastercard settle swipe fees case": "co-cik-1403161",
+        "Amazon plans data centre in Spain": "org-e100000151586",
+        "McDonald's to open 50 restaurants": "co-cik-63908",
+        "Coca-Cola raises sales outlook": "co-cik-21344",
+        "Santander UK to close 95 branches": "org-e100002017821",
+        "LVMH sales fall in China": "co-fra-lvmh-mo-t-hennessy-louis-vuitton-se",
+    }
+    for title, slug in right.items():
+        assert slug in slugs(title), title
+    wrong = {
+        "CBA talks stall as players weigh strike": "co-commonwealth-bank",              # a players' union agreement
+        "NAB show opens in Las Vegas": "co-national-australia-bank",
+        "People's Bank of China cuts reserve ratio": "co-bank-of-china",
+        "Amazon rainforest fires rise in Brazil": "org-e100000151586",
+        "Trump suspends visa waiver": "co-cik-1403161",
+        "Schengen Visa fees to rise": "co-cik-1403161",
+        "Santander landslide kills five in Colombia": "org-e100002017821",
+        "Harrison Ford injured on set": "co-cik-37996",
+        "Dan Goldman wins primary": "org-e100001010234",
+        "Allianz Arena evacuated": "org-e100000000394",
+        "Coca-Cola HBC buys Nigerian bottler": "co-cik-21344",
+    }
+    for title, slug in wrong.items():
+        assert slug not in slugs(title), title
+
+
 def test_company_list_is_sound():
     """Each line of companies.json has one page and at least one name, and no name points at two pages."""
     import json
@@ -390,3 +428,30 @@ def test_company_list_is_sound():
         assert c["names"], c["name"]
         for n in c["names"]:
             assert seen.setdefault(n, slug) == slug, n
+
+
+def test_accuracy_test_31_dec():
+    c = events.classify
+    assert c("Union leaders warn country is a 'cable strike' away from energy blackouts") == "outage"
+    assert c("Dockers' union calls strike at cable factory") == "strike"
+    assert c("Bank app down: users share message 'DDOS Attack Detected'") is None
+    assert c("Bank digital services down: how to pay amid outage") is None
+    assert c("AI firm blocks attempted cyberattack following code theft") is None
+    assert c("Cyberattack halts port operations") == "outage"
+    assert c("The year AI took over: what do tech outages teach us?") is None
+    assert c("El Niño rains kill 108 in Ecuador as oil spill contaminates rivers") == "disaster"
+    # Tariffs: eased is not added, a household bill is not trade, and share moves are not the event.
+    assert c("China extends tariff suspensions on Canadian farm goods through 2028") == "policy"
+    assert c("India cuts tariffs on whisky, beer, gin") == "policy"
+    assert c("Electricity tariff for households to increase 7.3%") is None
+    assert c("Trump imposes 15% tariff on refined copper imports") == "trade_restriction"
+    assert c("Stocks: R.I.P. Santa Rally, killed by copper tariffs") is None
+    assert c("Cable maker shares rally 5% after tariff order") is None
+
+
+def test_turkey_is_a_country_but_not_a_dinner():
+    names = lambda t: [h.thing.slug for h in events.find_hits(t, THINGS) if h.thing.kind == "country"]
+    assert "TUR" in names("Turkey pushes US to lift sanctions and rejoin F-35 after S-400 removal")
+    assert "TUR" in names("Sanctions on Turkey's defence buyer lifted")
+    for t in ("Turkey Day travel hit by outage", "Turkey prices rise as bird flu hits US farms", "Butterball Turkey plant shuts in US"):
+        assert "TUR" not in names(t)
