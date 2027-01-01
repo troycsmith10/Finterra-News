@@ -1,5 +1,9 @@
 name: Fetch news events
 
+# BY HAND ONLY since 1 January 2027: the news now refreshes every 30 minutes on Troy's Mac
+# (mac/refresh_news.py), and GitHub's own machines are not used. This is a spare. It no longer re-applies
+# the old table and function files: each run was putting back the slow news_facts that 0351 replaced.
+
 # News events about the places, goods, companies and sites on our map: strikes,
 # sanctions, export bans, disasters, outages, attacks, accidents, policy changes
 # and protests. Free news files from the GDELT Project (commercial use allowed with
@@ -21,8 +25,6 @@ name: Fetch news events
 # of the last read stops at once. About 1 minute a run, free here (public repository). On the free database it keeps at most 2,000 events (about 2 MB). Secret: SUPABASE_DB_URL (already set).
 
 on:
-  schedule:
-    - cron: "7,27,47 * * * *"
   workflow_dispatch:
     inputs:
       company_kinds:
@@ -37,9 +39,6 @@ on:
         description: "Read up to this time instead of now, to read a past day again (the next run carries on from here)"
         required: false
         default: ""
-  push:
-    branches: [main]
-    paths: ["data/pipelines/events/**", "apps/web/src/lib/trustedSources.json", "apps/web/src/lib/countryWords.json", ".github/workflows/fetch-events.yml", "db/migrations/0023_news_events.sql", "db/migrations/0025_news_facts.sql", "db/migrations/0127_news_subjects.sql"]
 
 permissions:
   contents: read
@@ -74,9 +73,6 @@ jobs:
             apps/web/src/lib/countryWords.json
             apps/web/public/search/core.json
             apps/web/public/geo/countries-110m.geojson
-            db/migrations/0023_news_events.sql
-            db/migrations/0025_news_facts.sql
-            db/migrations/0127_news_subjects.sql
           sparse-checkout-cone-mode: false
       - name: Test the rules
         run: python3 -m unittest discover -s data/pipelines/events -p 'test_*.py'
@@ -98,14 +94,6 @@ jobs:
             fi
           fi
           if [ -n "$DATABASE_URL" ]; then
-            if [ "${GITHUB_REF}" = "refs/heads/main" ]; then
-              # The tables are small and the file only adds, so it is safe to run every time.
-              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0023_news_events.sql
-              # The News page's one-fact-per-story lookup (read-only function, no data).
-              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0025_news_facts.sql
-              # Company news kinds and each page's own news (a company with what it owns). Adds only.
-              psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -q -X --single-transaction -f db/migrations/0127_news_subjects.sql
-            fi
             size=$(psql "$DATABASE_URL" -Atc "select pg_database_size(current_database()) / 1048576")
             free=$((limit - size))
             if psql "$DATABASE_URL" -Atc "select to_regclass('public.news_meta') is not null" | grep -q t; then
