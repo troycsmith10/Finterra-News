@@ -913,6 +913,18 @@ def _same_story(ev: Event, events: list[Event]) -> Event | None:
     return None
 
 
+def drop_known(events: list[Event], known: list[dict]) -> list[Event]:
+    """Leaves out stories the database already holds, so a run can look back over hours an earlier run has read (the big
+    story rule needs several outlets, which rarely all publish in the same half hour) without adding a story twice.
+    known: one row a story a subject: id, seen_at, type, slug, title."""
+    held: dict[str, Event] = {}
+    for r in known:
+        ev = held.setdefault(r["id"], Event(id=r["id"], seen_at=r["seen_at"], title=r["title"], url="", domain="", source_country=None, type=r["type"], about=[]))
+        ev.about.append(Thing(slug=r["slug"], kind="country", name=r["slug"], pattern=None))
+    stories = list(held.values())
+    return [e for e in events if e.id not in held and _same_story(e, stories) is None]
+
+
 def _epoch(iso: str) -> float:
     return datetime.strptime(iso, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc).timestamp()
 

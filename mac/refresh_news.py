@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import json
 import os
 import shutil
 import socket
@@ -42,6 +43,7 @@ WINDOW_DAYS, MAX_ROWS = 90, 40000      # as in fetch-events.yml on Supabase Pro
 STEP = timedelta(hours=23)             # under fetch_gdelt.MAX_SPAN, so no hour is skipped after a long sleep
 MAX_STEPS = 14                         # at most about two weeks in one run
 SUBJECTS_MAX_AGE = 6 * 3600            # the list of companies and sites changes rarely: read it 4 times a day
+LOOK_BACK = timedelta(hours=3)         # events.BIG_HOURS: each run sorts the last 3 hours again (kept on this Mac, not read twice)
 WARN_AFTER = 6                         # failed runs in a row (3 hours) before a notice on the screen
 
 
@@ -128,15 +130,31 @@ class Job:
         subprocess.run([sys.executable, "-u", str(EVENTS / "run.py"), *args], env={k: v for k, v in self.env.items() if not k.startswith("PG")},
                        check=True, timeout=1200)
 
+    def look_back(self, until: datetime) -> None:
+        """Adds the stories read in the last 3 hours to this run's, so a big story is seen even when its outlets
+        publish in different half hours."""
+        new, kept = self.work / "articles.json", self.work / "last_hours.json"
+        rows = {a["url"]: a for a in json.loads(new.read_text(encoding="utf-8"))}
+        if kept.exists():
+            try:
+                rows = {**{a["url"]: a for a in json.loads(kept.read_text(encoding="utf-8"))}, **rows}
+            except ValueError:
+                pass   # half-written when the Mac went off: start again from this run
+        first = (until - LOOK_BACK).strftime("%Y%m%dT%H%M%SZ")
+        kept.write_text(json.dumps([a for a in rows.values() if a["seendate"] >= first]), encoding="utf-8")
+        new.write_text(json.dumps(list(rows.values())), encoding="utf-8")
+
     def read(self, since: datetime | None, until: datetime) -> None:
-        for old in ("articles.json", "searches.json", "recent.csv", "load.sql", "summary.json"):
+        for old in ("articles.json", "searches.json", "recent.csv", "known.csv", "load.sql", "summary.json"):
             (self.work / old).unlink(missing_ok=True)
         self.python("fetch", str(self.work), "--until", iso(until), *(["--since", iso(since)] if since else []))
+        self.look_back(until)
         subjects = self.work / "subjects.csv"
         if not subjects.exists() or time.time() - subjects.stat().st_mtime > SUBJECTS_MAX_AGE:
             sql = "\n".join(x for x in (EVENTS / "subjects.sql").read_text(encoding="utf-8").splitlines() if not x.lstrip().startswith("--"))
             self.save_csv(sql, "subjects.csv")
         self.save_csv(RECENT, "recent.csv")
+        self.save_csv(KNOWN, "known.csv")
         self.python("build", str(self.work), "--window-days", str(WINDOW_DAYS), "--max-rows", str(MAX_ROWS))
         if self.dry_run:
             say("Practice run: nothing loaded")
@@ -144,6 +162,9 @@ class Job:
         self.psql("-f", str(self.work / "load.sql"))
 
 
+# The stories already held, so the 3 hours each run sorts again add nothing twice.
+KNOWN = """select e.id, to_char(e.seen_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as seen_at, e.event_type as type, a.slug, e.title
+  from public.news_event e join public.news_event_about a on a.event_id = e.id where e.day >= current_date - 2 order by e.seen_at"""
 # As in fetch-events.yml step 3b: the big story rule shares one daily limit per country between runs.
 RECENT = """select to_char(e.seen_at at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"') as seen_at, e.event_type as type, a.slug, e.title
   from public.news_event e join public.news_event_about a on a.event_id = e.id
