@@ -175,11 +175,11 @@ def take_new_code() -> None:
             return   # main does not have the Mac job yet
         if old == new or (refused.exists() and refused.read_text().strip() == new):
             return
-        git("checkout", "-q", "--detach", new)
+        git("checkout", "-q", "--force", "--detach", new)
         t = subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", str(EVENTS), "-p", "test_*.py"], timeout=600, capture_output=True,
                            text=True, env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"})
         if t.returncode:
-            git("checkout", "-q", "--detach", old)
+            git("checkout", "-q", "--force", "--detach", old)
             refused.write_text(new)
             say(f"New code {new[:8]} failed its tests: staying on {old[:8]}\n{t.stderr[-800:]}")
             return
