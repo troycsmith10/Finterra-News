@@ -260,11 +260,19 @@ ARMED = re.compile(
 NOT_ARMED = re.compile(r"\b(no|not a|without a) (missile|drone|bomb|attack)\b|\bdenies role\b", re.I)
 
 
+# "Axis Bank reports cyber incident as attacks on financial institutions mount": attacks on computers, not armed conflict.
+# Kept in step with lib/newsScene.ts on the website.
+CYBER = re.compile(r"\b(cyber|hackers?|hacking|ransomware|malware)", re.I)
+BY_ARMS = re.compile(r"\b(missiles?|drones?|air ?strikes?|bomb\w*|shell(ing|ed)|troops|militants?|military|war|warships?|invasion|seiz\w+)\b", re.I)
+
+
 def classify(title: str) -> str | None:
     """The kind of event a headline describes, or None."""
     kind = _classify(title)
     if kind in ("accident", "outage", "strike") and ARMED.search(title) and not NOT_ARMED.search(title):
         return "conflict"
+    if kind == "conflict" and CYBER.search(title) and not BY_ARMS.search(title):
+        return "outage"
     if kind == "trade_restriction":
         if MARKET_MOVE.search(title):
             return None
