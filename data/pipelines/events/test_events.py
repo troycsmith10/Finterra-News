@@ -455,3 +455,24 @@ def test_turkey_is_a_country_but_not_a_dinner():
     assert "TUR" in names("Sanctions on Turkey's defence buyer lifted")
     for t in ("Turkey Day travel hit by outage", "Turkey prices rise as bird flu hits US farms", "Butterball Turkey plant shuts in US"):
         assert "TUR" not in names(t)
+
+
+def test_news_check_2_jan_2027():
+    slugs = lambda t: [h.thing.slug for h in events.find_hits(t, THINGS)]
+    assert slugs("Korea's young protesters want to be heard, not labeled") == ["KOR"]
+    assert "KOR" not in slugs("North Korea fires missile") and "KOR" not in slugs("North Korean troops move south")
+    assert "oil" not in slugs("CBIC revises gold, silver and edible oil import tariff values")
+    assert "oil" in slugs("Crude oil and palm oil duties raised")
+    assert events.classify("Match Group's India business revives as Tinder takes dating offline") is None
+    assert events.classify("Hackers are driving an analog revival: Xerox stock tripled") is None
+    assert events.classify("Refinery taken offline after fire") is not None
+    assert events.classify("BYD logs weakest sales growth in 6 years, overseas expansion slows") != "project"
+
+    def at(t, kind="conflict"):
+        about = [h.thing for h in events.find_hits(t, THINGS)]
+        place = events.scene(t, about, kind)
+        return place.slug if place else None
+    assert at("Ukrainian drone attack kills 18 in Russia's border Kursk region, governor says") == "RUS"
+    assert at("Russian strikes kill four in battered southern Ukrainian city") == "UKR"
+    assert at("Russian attack halts gas transportation along one of Ukraine's interconnector routes") == "UKR"
+    assert at("Iranian missiles hit tanker, US says") is None

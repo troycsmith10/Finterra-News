@@ -154,7 +154,10 @@ NOT_EVENTS = re.compile(
     # Accuracy test 31 Dec: a bank under a flood of web traffic, a hack that was stopped and an opinion piece on AI
     # going down are not attacks or shutdowns, and a "cable strike" is a digger or an anchor hitting a cable.
     r"|\bdigital services?\b[^.]{0,20}\bdown\b.*|\bd?dos attacks?\b( detected)?|\bcable strikes?\b|\btech outages?\b"
-    r"|\b(foil|block|thwart|prevent|repel)(s|ed)?\b[^.]{0,20}\b(cyber[- ]?attacks?|hack(s|ing)?( attempts?)?)\b|\bcyber ?security attacks?\b",
+    r"|\b(foil|block|thwart|prevent|repel)(s|ed)?\b[^.]{0,20}\b(cyber[- ]?attacks?|hack(s|ing)?( attempts?)?)\b|\bcyber ?security attacks?\b"
+    # News check 2 Jan 2027: nothing stopped working in "Tinder takes dating offline" or "Hackers are driving an analog revival".
+    r"|\btak(e|es|ing) (dating|shopping|retail|events?|community|brands?) offline\b|\bhackers? (are|is) driving\b"
+    r"|\bexpansion (slows?|slowed|stalls?|stalled|cools?)\b",
     re.I,
 )
 
@@ -532,6 +535,18 @@ def _describes_person(title: str, h: "Hit") -> bool:
     return bool(PERSON_WORDS.match(title, h.end))
 
 
+# Oils that are eaten, not burnt, and a wildfire with a company's name (news check, 2 Jan 2027). The site has the same
+# rules for stories already stored: apps/web/src/lib/newsTags.ts. Change both together.
+_FOOD_OIL = re.compile(r"\b(edible|palm|olive|cooking|vegetable|soy(a|bean)?|sunflower|coconut|rapeseed|canola|mustard|peanut|groundnut|corn|sesame) $", re.I)
+_EATON_FIRE = re.compile(r"\bEaton (canyon )?(wild)?fires?\b", re.I)
+
+
+def _another_thing(title: str, h: "Hit") -> bool:
+    if h.thing.slug == "oil" and _FOOD_OIL.search(title[:h.start]):
+        return True
+    return h.thing.kind == "company" and h.text.lower().startswith("eaton") and bool(_EATON_FIRE.match(title, h.start))
+
+
 def find_hits(title: str, things: list[Thing]) -> list[Hit]:
     """What a headline names, in the order it names them, with the words that named each one.
     A name inside a longer name is not counted: "Anglo American" is the company, not America."""
@@ -547,6 +562,7 @@ def find_hits(title: str, things: list[Thing]) -> list[Hit]:
     # "Australian expert" or "Indian-born chief" describes a person, not where the story happens
     # (an Indian mine blast was filed under Australia because its headline quoted an Australian expert).
     hits = [h for h in hits if not (h.thing.kind == "country" and _describes_person(title, h))]
+    hits = [h for h in hits if not _another_thing(title, h)]
     kept = [h for h in hits
             if not any(o.thing.slug != h.thing.slug and o.start <= h.start and o.end >= h.end and (o.end - o.start) > (h.end - h.start)
                        for o in hits)]
@@ -587,6 +603,27 @@ _SCENE_LEAD = re.compile(r"\b(?:in|on|off|against|near|across|inside|attack|atta
 _SANCTION_LEAD = re.compile(r"\b(?:on|against|in) " + _AREA, re.I)
 
 
+# A place inside a country, after its name: "Russia's border Kursk region", "Ukraine's Zaporizhzhia".
+_INSIDE = re.compile(
+    r"['’]s (?:[\w-]+ ){0,3}?(?:regions?|provinces?|oblast|city|capital|ports?|border|coast|north\w*|south\w*|east\w*|west\w*|interconnector|grid"
+    r"|airspace|waters|refiner(?:y|ies)|Zapori\w+|Kharkiv|Odes+a|Kherson|Donetsk|Dnipro|Kyiv|Kursk|Belgorod|Bryansk|Crimea)\b", re.I)
+# Who attacked, by nationality, before the word for the attack: "Ukrainian drone attack".
+_ATTACKER = {"RUS": "Russian", "UKR": "Ukrainian", "USA": r"US|U\.S\.|American", "ISR": "Israeli", "IRN": "Iranian", "IND": "Indian", "PAK": "Pakistani"}
+_ATTACK = r"(?:[\w-]+ ){0,3}?(?:strikes?|attacks?|missiles?|drones?|shelling|bombs?|bombing|raids?)"
+
+
+def attacked_country(title: str, countries: list[Thing]) -> Thing | None:
+    """"Russian strikes kill four in battered southern Ukrainian city": one side attacked and only one other country is named."""
+    by = [c for c, w in _ATTACKER.items() if re.search(rf"\b(?:{w}) {_ATTACK}\b", title)]
+    slugs = {t.slug for t in countries}
+    if len(by) != 1 or len(slugs) != 2:
+        return None
+    for t in countries:
+        if t.slug != by[0] and not any(re.match(r" (?:says?|said|warns?|claims?|officials?|military)\b", title[m.end():]) for m in t.pattern.finditer(title)):
+            return t
+    return None
+
+
 def scene(title: str, about: list[Thing], kind: str | None) -> Thing | None:
     """The country a headline says it happened in or was done to, when it names two or more. None when it does not say."""
     countries = [t for t in about if t.kind == "country" and t.pattern is not None]
@@ -598,11 +635,13 @@ def scene(title: str, about: list[Thing], kind: str | None) -> Thing | None:
         for m in t.pattern.finditer(title):
             word = m.group(0)
             # "on Russia's orders" and "in Russian hands" do not say where.
-            if re.match(r"['’\-]", title[m.end():]) or (word.lower() != t.name.lower() and re.search(r"(?:an|ian|ish|ese|i)$", word, re.I)):
+            if (re.match(r"['’\-]", title[m.end():]) and not _INSIDE.match(title, m.end())) or (word.lower() != t.name.lower() and re.search(r"(?:an|ian|ish|ese|i)$", word, re.I)):
                 continue
             if lead.search(title[:m.start()]) and (best is None or m.start() < best[0]):
                 best = (m.start(), t)
-    return best[1] if best else None
+    if best:
+        return best[1]
+    return attacked_country(title, countries) if kind == "conflict" else None
 
 
 # ---------------------------------------------------------------- articles -> events
