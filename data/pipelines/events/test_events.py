@@ -476,3 +476,8 @@ def test_news_check_2_jan_2027():
     assert at("Russian strikes kill four in battered southern Ukrainian city") == "UKR"
     assert at("Russian attack halts gas transportation along one of Ukraine's interconnector routes") == "UKR"
     assert at("Iranian missiles hit tanker, US says") is None
+
+
+def test_attacks_on_computers_are_not_armed_conflict():
+    assert events.classify("Axis Bank latest to report cyber incident as attacks on financial institutions mount") == "outage"
+    assert events.classify("Ukraine attacks Russian refinery with drones as cyber war widens") == "conflict"
